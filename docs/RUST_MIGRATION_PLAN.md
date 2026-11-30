@@ -315,3 +315,40 @@ curl http://localhost:18081/actuator/health/readiness
 
 - 正式環境跑的是 `ReactivePeopleConsumer`／`ReactiveWeaponConsumer`（`RABBITMQ_LEGACY_ENABLED` 未設），寫入時**不產生任何業務事件**；正式 `business_event_outbox` 從 2026-08 起只有 1 筆測試事件。Rust 因此預設不寫事件：`postgres::set_business_events`，執行程序啟動時只在 `CONSUMER_BUSINESS_EVENTS_ENABLED=true` 才開。事件程式與測試保留（`tests/postgres.rs` 開啟狀態；`tests/events_disabled.rs` 驗證預設關閉時寫入與失敗都不留 outbox 列）。確認 `tymb-events` 的下游能處理後再開。
 - `people-update` 的 Java bug（版本檢查使「找不到就新增」永遠走不到，回 `Version does not match`）照搬，切換穩定後另外修，先寫重現測試。正式日誌 7 天內沒有這個錯誤，看起來是期間沒有更新操作，無法用正式資料確認。
+
+## 正式切換紀錄（2026-11-30 23:44 台北）
+
+Rust consumer（`ty-multiverse-consumer-rs`，映像 `ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-c65c57593817`）已取代 Java consumer 處理 16 個業務佇列。
+
+```mermaid
+flowchart TD
+  A["推送 replicas 0"] --> B["Jenkins 縮 Java 到 0"]
+  B --> C["確認無建置在跑"]
+  C --> D["Rust 縮放到 1"]
+  D --> E["驗證消費者與 API"]
+  E -->|異常| F["Rust 到 0 再開 Java"]
+```
+
+- **順序**：先把 `k8s/deployment.yaml` 的 Java `replicas` 改 0 並推送（避免 Jenkins 之後把 Java 拉回來），等 Jenkins 部署完 Java 為 0，才把 Rust 縮放到 1。兩者從未同時消費。
+- **映像來源**：Jenkins 節點（1 vCPU、37 GB 磁碟，當天出現過 DiskPressure）不編 Rust。`.github/workflows/rust-image.yml` 在 GitHub 免費 ARM64 執行器上先跑 Dockerfile 的 contract-test 階段、再建 runtime 映像、推到 GHCR（公開，無需拉取憑證）。Deployment 以 `kubectl set image` 指到 `sha-<commit>`，`k8s/deployment-rs.yaml` 手動套用，Jenkins 不管它。
+- **切換前後（同一批請求，各 3–5 次平均）**：
+
+  | API | Java | Rust |
+  |---|---|---|
+  | `GET /tymg/weapons` | 0.74 s | 0.31 s |
+  | `GET /tymg/people/names` | 1.77 s | 0.24 s |
+  | `POST /tymg/people/get-all` | 3.80 s | 0.39 s |
+
+  Java 有 Redis 快取而 Rust 沒有；Java 的數字含 JVM 與反應式堆疊，未拆開比較。Java consumer 記憶體約 401 Mi；Rust 的 limit 為 128 Mi，實際用量尚未量（distroless 沒有 shell，叢集沒有 metrics-server）。
+- **驗證**：RabbitMQ 16 個業務佇列各有 1 個 consumer；retry 與 dead-letter 佇列為空；三支 API 回 200；Rust 日誌只有啟動訊息、0 次重啟；新表 `consumer_request_inbox` 已由啟動時的 migration 建立。
+- **未驗證**：寫入佇列（`people-insert`、`people-update`、`weapon-save` 等）沒有在正式環境用資料測過（避免寫入測試資料）；它們目前只在拋棄式 Postgres 驗證。切換後第一筆真實寫入要看日誌與資料。`damage-calculation` 仍訂閱但回 Failed（查無發布者）。
+
+### 回滾
+
+```bash
+ssh oke-node 'kubectl scale deploy ty-multiverse-consumer-rs --replicas=0'
+# 把 k8s/deployment.yaml 的 Java replicas 改回 1 並推送（或手動：）
+ssh oke-node 'kubectl scale deploy ty-multiverse-consumer --replicas=1'
+```
+
+**切換期間不要推送會讓 Jenkins 重新部署 Java 的 commit 而不先改 `replicas`**：目前 `k8s/deployment.yaml` 的 Java replicas 是 0，推送是安全的；若回滾，記得同時改回 1。穩定一週後才移除 Java 程式與 Jenkins 步驟（需使用者同意）。
