@@ -108,10 +108,6 @@ async fn schema_pool(schema: &str) -> PgPool {
     pool
 }
 
-async fn read_schema_pool() -> PgPool {
-    schema_pool("read_handlers_test").await
-}
-
 fn request(payload: serde_json::Value) -> ty_multiverse_consumer::AsyncRequest {
     serde_json::from_value(json!({"requestId": "read-test", "payload": payload})).unwrap()
 }
@@ -124,7 +120,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
         AsyncRequest, AsyncResult,
     };
 
-    let pool = read_schema_pool().await;
+    let pool = schema_pool("read_lookup_test").await;
     let people = PeopleReads::new(pool.clone());
     let weapons = WeaponReads::new(pool.clone());
 
@@ -217,7 +213,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
 async fn batch_damage_matches_java_strategy_chain() {
     use ty_multiverse_consumer::handlers::PeopleReads;
 
-    let pool = read_schema_pool().await;
+    let pool = schema_pool("read_batch_damage_test").await;
     sqlx::raw_sql(
         "INSERT INTO people (name, physic_power, magic_power, utility_power, attributes, state_attributes) VALUES
            ('A', 10, 5, 1, 'fire', 'burn'),
