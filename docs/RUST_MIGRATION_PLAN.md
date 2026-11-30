@@ -61,27 +61,32 @@ flowchart LR
 ```mermaid
 flowchart TD
     A[收到業務佇列訊息] --> B{JSON 與 request ID 有效}
-    B -->|否| C[拒絕且不重新入列]
+    B -->|否| C[寫入拒絕，讀取 ack 丟棄]
     B -->|是| K{唯讀佇列}
     K -->|是| L[直接查詢]
     K -->|否| D[交易提交或讀取已保存的回覆]
-    L --> E[等待 RabbitMQ 確認回覆]
+    L --> E[等待 RabbitMQ 確認回覆，讀取失敗時回 Failed]
     D --> E
     E -->|確認成功| F[Ack]
-    D -->|基礎設施失敗| G{已用完三次重試}
-    L -->|基礎設施失敗| G
-    E -->|基礎設施失敗| G
+    D -->|單筆可重試失敗| G{已用完三次重試}
+    D -->|依賴故障| S[暫停取件，保留未 ack]
+    L -->|依賴故障| S
+    E -->|發布失敗| S
+    S --> P[每 5 秒檢查 DB 與 Broker]
+    P -->|均健康| R[恢復消費，已停放讀取只送 Failed]
     G -->|否| H[帶遞增計數延後發布]
     G -->|是| I[發布至 dead-letter 並告警]
     I -->|確認成功| F
-    I -->|發布失敗| J[保留原訊息並重試移交]
+    I -->|發布失敗| S
 ```
 
-開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，建立 `delivery::process` 執行入口。九個查詢／計算佇列走 `execute_read`，七個寫入佇列走 `execute_or_replay`。永久業務錯誤回傳 `StoredReply::Failed`，並在回覆確認後 ack。資料庫 adapter 必須以同一交易提交寫入、outbox 與結果，重送時依佇列和 request ID 讀回結果。
+開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，以 `CircuitBreaker::process` 作為處理入口。九個查詢／計算佇列走 `execute_read`，七個寫入佇列走 `execute_or_replay`。永久業務錯誤回傳 `StoredReply::Failed`，並在回覆確認後 ack。資料庫 adapter 必須以同一交易提交寫入、outbox 與結果，重送時依佇列和 request ID 讀回結果。
 
-RabbitMQ adapter 必須由可信任的重試路徑保存計數，初次為 0，最多重試三次。重試發布確認後才 ack 原訊息。dead-letter 發布失敗時保留原訊息，依退避重試移交，避免再次執行業務處理。告警使用佇列、request ID 和次數等中繼資料。關機或重新連線由 broker 重新入列未確認訊息。
+RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不可用時停止取件，保留手上未 ack 的訊息及原本次數，每 **5 秒**探測一次，兩項都正常才恢復。只對單筆可重試寫入使用 **5、15、45 秒**退避，最多三次。由可信任的重試路徑保存計數，重試發布確認後才 ack 原訊息。耗盡後發布 dead-letter 並告警。dead-letter 發布失敗時保留原訊息，等健康恢復重試移交，避免再次執行業務處理。
 
-以 `cargo test --manifest-path rust/Cargo.toml --locked --test delivery` 驗證 16 個業務佇列、ack 順序、確認失敗後重送、無效 JSON 與重複故障。測試使用替身驗證處理流程。本段的 PostgreSQL 交易、RabbitMQ settlement、退避、關機及 DLQ 尚待真實 adapter 與整合測試。
+讀取錯誤直接嘗試回覆 Failed，確認後 ack。回覆發布也失敗時停放原訊息，恢復後只補送 Failed。adapter 在 broker 重連後也要保留此語意，收到重送的已處理讀取不能再次查詢。無法取得 request ID 的畸形讀取直接 ack 丟棄，避免 broker DLX。
+
+以 `cargo test --manifest-path rust/Cargo.toml --locked --test delivery` 驗證投遞規則、讀取 Failed 回覆及虛擬時間中 20 分鐘 DB 斷線。測試使用替身驗證處理流程。實際停止訂閱、健康探測、重試發布與 settlement 尚待 adapter 整合測試。
 
 ### 正式 fixture 覆蓋
 

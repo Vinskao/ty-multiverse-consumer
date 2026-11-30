@@ -1,6 +1,9 @@
 use serde_json::json;
 use std::collections::HashMap;
-use ty_multiverse_consumer::delivery::{process, Disposition, Processor, Queue, StoredReply};
+use std::time::Duration;
+use ty_multiverse_consumer::delivery::{
+    CircuitBreaker, Disposition, ExecutionError, Processor, Queue, StoredReply,
+};
 use ty_multiverse_consumer::AsyncRequest;
 
 #[derive(Default)]
@@ -8,6 +11,7 @@ struct FakeProcessor {
     calls: Vec<&'static str>,
     saved: HashMap<(Queue, String), StoredReply>,
     fail_commit: bool,
+    dependency_down: bool,
     fail_publish: bool,
     fail_dead_letter: bool,
     permanent_failure: bool,
@@ -16,8 +20,15 @@ struct FakeProcessor {
 impl Processor for FakeProcessor {
     type Error = &'static str;
 
-    fn execute_read(&mut self, _: Queue, _: &AsyncRequest) -> Result<StoredReply, Self::Error> {
+    fn execute_read(
+        &mut self,
+        _: Queue,
+        _: &AsyncRequest,
+    ) -> Result<StoredReply, ExecutionError<Self::Error>> {
         self.calls.push("read");
+        if self.dependency_down {
+            return Err(ExecutionError::Dependency("database unavailable"));
+        }
         Ok(StoredReply::Completed(json!([])))
     }
 
@@ -25,10 +36,14 @@ impl Processor for FakeProcessor {
         &mut self,
         queue: Queue,
         request: &AsyncRequest,
-    ) -> Result<StoredReply, Self::Error> {
+    ) -> Result<StoredReply, ExecutionError<Self::Error>> {
+        if self.dependency_down {
+            self.calls.push("dependency unavailable");
+            return Err(ExecutionError::Dependency("database unavailable"));
+        }
         if self.fail_commit {
             self.calls.push("rollback");
-            return Err("database unavailable");
+            return Err(ExecutionError::Message("isolated write conflict"));
         }
         let key = (queue, request.request_id.clone());
         if let Some(saved) = self.saved.get(&key) {
@@ -76,6 +91,15 @@ impl Processor for FakeProcessor {
 
 const REQUEST: &[u8] = br#"{"requestId":"test-request","payload":{"name":"Fixture Person"}}"#;
 
+fn process(
+    processor: &mut FakeProcessor,
+    queue: Queue,
+    body: &[u8],
+    attempt: u16,
+) -> Disposition<&'static str> {
+    CircuitBreaker::default().process(processor, queue, body, attempt, Duration::ZERO)
+}
+
 #[test]
 fn only_acknowledges_after_commit_and_reply_confirmation() {
     let mut processor = FakeProcessor::default();
@@ -88,20 +112,36 @@ fn only_acknowledges_after_commit_and_reply_confirmation() {
 
 #[test]
 fn reply_failure_after_commit_replays_the_result_without_another_mutation() {
+    let mut breaker = CircuitBreaker::default();
     let mut processor = FakeProcessor {
         fail_publish: true,
         ..Default::default()
     };
     assert_eq!(
-        process(&mut processor, Queue::PeopleInsert, REQUEST, 0),
-        Disposition::Retry {
-            next_attempt: 1,
-            error: "broker unavailable"
-        }
+        breaker.process(
+            &mut processor,
+            Queue::PeopleInsert,
+            REQUEST,
+            0,
+            Duration::ZERO
+        ),
+        Disposition::HoldUnacked
     );
     processor.fail_publish = false;
     assert_eq!(
-        process(&mut processor, Queue::PeopleInsert, REQUEST, 1),
+        breaker.process(
+            &mut processor,
+            Queue::PeopleInsert,
+            REQUEST,
+            0,
+            Duration::ZERO
+        ),
+        Disposition::HoldUnacked
+    );
+    let recovered = Duration::from_secs(5);
+    breaker.poll_health(recovered, || true);
+    assert_eq!(
+        breaker.process(&mut processor, Queue::PeopleInsert, REQUEST, 0, recovered),
         Disposition::Ack
     );
     assert_eq!(
@@ -127,7 +167,7 @@ fn malformed_messages_and_blank_ids_never_reach_business_processing() {
 }
 
 #[test]
-fn repeated_infrastructure_failure_dead_letters_and_alerts_after_the_limit() {
+fn isolated_write_failures_back_off_before_dead_letter_and_alert() {
     let mut processor = FakeProcessor {
         fail_commit: true,
         ..Default::default()
@@ -137,7 +177,8 @@ fn repeated_infrastructure_failure_dead_letters_and_alerts_after_the_limit() {
             process(&mut processor, Queue::WeaponSave, REQUEST, attempt),
             Disposition::Retry {
                 next_attempt: attempt + 1,
-                error: "database unavailable"
+                delay: Duration::from_secs([5, 15, 45][usize::from(attempt)]),
+                error: "isolated write conflict"
             }
         );
     }
@@ -259,4 +300,129 @@ fn the_queue_catalog_covers_requests_and_excludes_gateway_replies() {
     assert_eq!(Queue::DamageCalculation.prefetch(), 5);
     assert_eq!(Queue::WeaponDelete.prefetch(), 1);
     assert_eq!(Queue::PeopleGetNames.prefetch(), 2);
+}
+
+#[test]
+fn twenty_minute_database_outage_neither_retries_nor_dead_letters() {
+    use std::time::Duration;
+    use ty_multiverse_consumer::delivery::CircuitBreaker;
+
+    let mut breaker = CircuitBreaker::default();
+    let mut processor = FakeProcessor {
+        dependency_down: true,
+        ..Default::default()
+    };
+    let attempt = 2;
+    assert_eq!(
+        breaker.process(
+            &mut processor,
+            Queue::WeaponSave,
+            REQUEST,
+            attempt,
+            Duration::ZERO
+        ),
+        Disposition::HoldUnacked
+    );
+    assert!(!breaker.can_take_delivery());
+    let mut probes = 0;
+    for second in 1..1200 {
+        let now = Duration::from_secs(second);
+        breaker.poll_health(now, || {
+            probes += 1;
+            false
+        });
+        assert!(!breaker.can_take_delivery());
+        assert_eq!(
+            breaker.process(&mut processor, Queue::WeaponSave, REQUEST, attempt, now),
+            Disposition::HoldUnacked
+        );
+    }
+    assert_eq!(probes, 239);
+    assert_eq!(processor.calls, ["dependency unavailable"]);
+    processor.dependency_down = false;
+    let recovered = Duration::from_secs(1200);
+    breaker.poll_health(recovered, || true);
+    assert!(breaker.can_take_delivery());
+    assert_eq!(
+        breaker.process(
+            &mut processor,
+            Queue::WeaponSave,
+            REQUEST,
+            attempt,
+            recovered
+        ),
+        Disposition::Ack
+    );
+    assert_eq!(
+        processor.calls,
+        ["dependency unavailable", "commit", "publish", "confirmed"]
+    );
+}
+
+#[test]
+fn a_malformed_read_is_discarded_without_using_the_dead_letter_route() {
+    let mut processor = FakeProcessor::default();
+    assert_eq!(
+        process(&mut processor, Queue::PeopleGetAll, b"not json", 0),
+        Disposition::Ack
+    );
+    assert!(processor.calls.is_empty());
+}
+
+#[test]
+fn failed_reads_reply_and_ack_without_retry_or_dead_letter() {
+    use std::time::Duration;
+    use ty_multiverse_consumer::delivery::CircuitBreaker;
+
+    let mut breaker = CircuitBreaker::default();
+    let mut processor = FakeProcessor {
+        dependency_down: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        breaker.process(
+            &mut processor,
+            Queue::PeopleGetAll,
+            REQUEST,
+            3,
+            Duration::ZERO
+        ),
+        Disposition::Ack
+    );
+    assert!(!breaker.can_take_delivery());
+    assert_eq!(
+        processor.calls,
+        ["read", "failed reply", "publish", "confirmed"]
+    );
+}
+
+#[test]
+fn a_read_that_cannot_reply_is_held_then_sends_only_a_failure_after_recovery() {
+    let mut breaker = CircuitBreaker::default();
+    let mut processor = FakeProcessor {
+        fail_publish: true,
+        ..Default::default()
+    };
+    let disposition = breaker.process(
+        &mut processor,
+        Queue::PeopleGetAll,
+        REQUEST,
+        3,
+        Duration::ZERO,
+    );
+    let Disposition::HoldReadFailure { request_id } = disposition else {
+        panic!("expected a parked read");
+    };
+    assert!(!breaker.can_take_delivery());
+    let recovered = Duration::from_secs(5);
+    processor.fail_publish = false;
+    breaker.poll_health(recovered, || true);
+    assert_eq!(
+        breaker.resume_read_failure(&mut processor, request_id, recovered),
+        Disposition::Ack
+    );
+    assert_eq!(
+        processor.calls,
+        ["read", "publish", "failed reply", "publish", "confirmed"]
+    );
 }
