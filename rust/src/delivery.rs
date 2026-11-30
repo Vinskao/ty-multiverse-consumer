@@ -2,7 +2,7 @@ use crate::AsyncRequest;
 use serde_json::Value;
 use std::time::Duration;
 
-const RETRY_DELAYS_SECS: [u64; 3] = [5, 15, 45];
+pub(crate) const RETRY_DELAYS_SECS: [u64; 3] = [5, 15, 45];
 pub const HEALTH_PROBE_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

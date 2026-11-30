@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod delivery;
+pub mod rabbitmq;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

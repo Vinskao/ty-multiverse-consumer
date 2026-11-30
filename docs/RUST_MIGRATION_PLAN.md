@@ -94,6 +94,27 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 - 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。保留這七個佇列的驗收要求。
 - `damage-calculation` 有一個訂閱者。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。仍需查 broker 歷史流量或外部發布者，再決定是否退役。
 
+### Lapin transport 與本機 Broker
+
+```mermaid
+flowchart LR
+    A[業務佇列] -->|basic.consume，沿用 prefetch| B[Lapin subscription]
+    B -->|basic.cancel| C[停取件，channel 保留未 ack]
+    C -->|basic.consume| B
+    C -->|關閉 channel| A
+    B --> P[Lapin publisher confirms]
+    P -->|mandatory| R[既有 async-result 路由]
+    P -->|寫入退避| T[每個寫入佇列 5／15／45 秒 TTL]
+    T -->|quorum at-least-once DLX| A
+    P -->|耗盡| D[ty-consumer-rs.dead-letter]
+```
+
+先加入 `rust/tests/rabbitmq.rs` 的 Broker 測試，確認缺少 adapter 時編譯失敗，再實作 publisher 和 subscription。使用 Rust 1.88，與 cargo-chef 建置版本一致。RabbitMQ 4.1.8 為查到的正式 broker 版本，隔離測試也使用固定的 4.1.8 版映像。
+
+Adapter 自行宣告 namespaced DLQ 和寫入重試佇列。重試佇列使用 quorum 與至少一次 dead-letter，TTL 期滿經預設交換器回到原業務佇列。發布設定 mandatory，只有收到沒有 return 的 publisher ack 才交回成功。重試計數以 `x-ty-consumer-attempt` 表示。業務佇列及既有交換器綁定由現有拓撲提供。本機 runner `pwsh -File rust/tests/run-rabbitmq.ps1` 使用一次性密碼與僅 loopback 的隨機埠。
+
+此階段完成 RabbitMQ 操作介面。斷路器驅動全部訂閱、失敗後重連、SIGTERM 30 秒 drain 和 DB 工作仍需接至執行程序，未連至正式 Broker。首次上線宣告新佇列前須核對正式帳號的權限及拓撲，凡需變更正式既有拓撲須先確認。
+
 ## 建置成本（先解決）
 
 節點是 1 vCPU ARM，Jenkins `containerCap=1`。Rust release 編譯在此環境可能 15–30 分鐘，會阻塞其他 repo 的部署。動工前先：
