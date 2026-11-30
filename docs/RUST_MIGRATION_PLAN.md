@@ -1,6 +1,6 @@
 # Consumer 改寫為 Rust：計畫（2026-11-30）
 
-狀態：已建立 Java 回滾分支並開始契約驗證。正式服務仍使用 Java。
+狀態：Rust 執行程序與 ARM64 映像已完成並通過本機端對端測試，尚未部署。正式服務仍使用 Java。
 
 ## 為什麼是 consumer
 
@@ -18,7 +18,7 @@ Consumer 的輸入輸出都是明確契約（17 個 RabbitMQ 佇列、`async-res
 - **回覆佇列（1 個）**：Consumer 發布至 `async-result`，正式 subscriber 已透過 RabbitMQ channel 與 Pod IP 核對為 Gateway。
 - **回覆**：寫回 `async-result` 的 JSON（`requestId`、`status`、`data`），欄位名、null 處理、日期格式（`2026-11-02T07:22:07.603916`）、`version` 必須與 Java 一致。
 - **outbox**：`BusinessEventOutboxRepository` 的交易內寫入與發布（見 `RELEASE_NOTE_business_event_outbox.md`）。
-- **HTTP**：`/people/**`、`/weapons/**`、`/people-images/**`、actuator health（探針）。動工前先確認哪些 HTTP 端點仍有呼叫者，沒人用的不移植。
+- **HTTP**：只移植 actuator health 三個探針路徑。`/people/**`、`/weapons/**`、`/people-images/**` 查無呼叫者，不移植（見「執行程序」）。
 - **共用庫**：`ty-multiverse-common` 的 response/ErrorCode、event、logging 格式需要在 Rust 重寫對應部分。
 - **Redis**：查清 consumer 用 Redis 做什麼（快取或去重），照搬語意。
 
@@ -218,6 +218,76 @@ Relay 依既有 `occurred_at, id` 順序選擇到期事件並鎖定列。透過 
 執行 `pwsh -File rust/tests/run-postgres.ps1` 驗證交易，再用 `pwsh -File rust/tests/run-rabbitmq.ps1 -WithPostgres` 同時啟動兩個隔離容器，驗證既有 outbox 列發到 RabbitMQ 後才標記已發布。runner 使用一次性密碼與 loopback 埠。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
 
 GitHub Actions 的 Rust integration 工作在對應路徑變更時跑相同測試。這條工作使用 GitHub runner 上的隔離容器，和 OKE 的 Jenkins 部署分開。
+
+### 執行程序（runtime，2026-11-30）
+
+`rust/src/main.rs` → `runtime::run`。啟動順序：讀環境變數 → 先開 HTTP（liveness 可回應）→ `Inbox::migrate` → 連 RabbitMQ、宣告與 Java 相同的拓撲（`topology.rs`）、開 publisher confirms 與 DLQ／重試佇列 → 16 個佇列各一個 subscription（沿用 `Queue::prefetch`）→ readiness 變 UP。
+
+```mermaid
+flowchart TD
+    subgraph 程序
+      H[axum :8081<br/>/actuator/health、liveness、readiness]
+      S[16 個 subscription task] -->|spawn_blocking| P[BlockingProcessor<br/>CircuitBreaker::process]
+      P -->|讀取| RD[PeopleReads / WeaponReads]
+      P -->|寫入| WR[writes::handle → Inbox]
+      P -->|回覆 confirm| AR[tymb-exchange / async.result]
+      P -->|耗盡| DLQ[ty-consumer-rs.dead-letter] --> TG[Telegram：queue、requestId、attempt<br/>同 requestId 每小時一次]
+      CB[(共用斷路器)] -.開啟.-> S
+      HL[health loop：每 5 秒探測 DB SELECT 1 + broker 連線／重連] -.恢復.-> CB
+      PR[每小時清 inbox]
+      OR[outbox relay<br/>僅 CONSUMER_BUSINESS_EVENTS_ENABLED=true]
+    end
+    SIG[SIGTERM] --> D[停止取件 → 等進行中的最多 25 秒 → 關 connection，未 ack 的回佇列]
+```
+
+設計重點：
+
+- `Processor` 是同步介面。每筆投遞在 `spawn_blocking` 內以 `Handle::block_on` 執行 sqlx／lapin，每次 DB 呼叫有 `CONSUMER_DB_TIMEOUT_SECONDS`（預設 10 秒）上限，逾時視為依賴故障。每筆投遞用一個新的 `CircuitBreaker` 跑規則，若它被打開就同步打開共用斷路器，避免長 I/O 時持有共用鎖。
+- 斷路器打開時，所有 subscription 關閉自己的 channel，RabbitMQ 將未 ack 的訊息（含 lapin 預取的）放回佇列，保留原本的重試計數 header。恢復後重新 `basic.consume`。已停放的讀取（回覆發布失敗）與 dead-letter 移交失敗的寫入以 `(queue, requestId)` 記在記憶體，重送時只補送 Failed 或只重新移交 DLQ，不重跑業務。程序重啟後這份記錄會消失，讀取會重查一次、寫入由 inbox 回放。
+- 錯誤分類（`runtime::classify`）：sqlx 的 Io／Tls／Pool 逾時／關閉，以及 SQLSTATE 08、53、57、58、XX 類為依賴故障（暫停全部）。其他資料庫錯誤是單筆錯誤，寫入走 5／15／45 秒重試後進 DLQ，讀取回 Failed。
+- `damage-calculation` 仍未移植：訂閱但回 Failed（`Read request could not be completed`），不讓呼叫端等到逾時。
+- readiness 與 `/actuator/health` 在啟動完成前、斷路器打開時與關機中回 503 `{"status":"DOWN"}`，liveness 一律 200。
+
+#### 環境變數（沿用 Java Deployment 的名稱）
+
+| 變數 | 來源（k8s/deployment.yaml） | 預設 |
+|---|---|---|
+| `SPRING_DATASOURCE_HOST`／`_PORT`／`_DBNAME`／`_USERNAME`／`_PASSWORD` | Secret `ty-multiverse-consumer-secrets` | port 5432，其餘必填 |
+| `SPRING_DATASOURCE_SSLMODE` | ConfigMap `ty-multiverse-consumer-config`（`disable`） | `require`（同 application.yml） |
+| `RABBITMQ_HOST`／`RABBITMQ_PORT`／`RABBITMQ_VIRTUAL_HOST` | Deployment 直接值 `rabbitmq-service`／`5672`／`/` | `localhost`／`5672`／`/` |
+| `RABBITMQ_USERNAME`／`RABBITMQ_PASSWORD` | Secret `rabbitmq-credentials` 的 `RABBITMQ_DEFAULT_USER`／`_PASS` | 必填（Rust 不沿用 Java 的 admin 預設密碼） |
+| `SERVER_PORT` | ConfigMap（`8081`） | 8081 |
+| `CONSUMER_BUSINESS_EVENTS_ENABLED` | 新增，不設 | `false` |
+| `TELEGRAM_BOT_TOKEN`／`TELEGRAM_CHAT_ID` | 新增（可共用 maya-sawa 的 bot），不設則不告警 | 無 |
+| `CONSUMER_DB_TIMEOUT_SECONDS`／`CONSUMER_SHUTDOWN_GRACE_SECONDS` | 選用 | 10／25 |
+| `CONSUMER_DATABASE_URL`／`CONSUMER_AMQP_URL` | 本機用，設了就取代上面的拼裝 | 無 |
+
+`SPRING_DATASOURCE_URL`、Redis、Keycloak、`PUBLIC_*`、`JAVA_OPTS` 不再讀取。
+
+#### 拓撲（與 `RabbitMQConfig`、`EventRabbitMQConfig` 相同）
+
+21 個 Java 宣告的佇列（含沒有 listener 的 `people-delete`、`weapon-insert-multiple`、`weapon-update-*`）都是 durable、`x-message-ttl` = 300000（AMQP 有號 32 位元整數，同 Java `Integer`），綁到 durable direct `tymb-exchange`。另宣告空的 `people-response`、`weapon-response`。事件開啟時才宣告 topic `tymb-event-exchange` 與 stream `tymb-events`（`x-max-age` 30D、`x-max-length-bytes` 10737418240 為 64 位元）。Rust 自己的 `ty-consumer-rs.dead-letter`（durable、無參數）和 21 個 `ty-consumer-rs.retry.*` quorum 佇列是新增的，Java 沒有。隔離 broker 已證實參數不一致會被 `PRECONDITION_FAILED` 拒絕（既有的 `tests/rabbitmq.rs` 用 non-durable 宣告 `people-insert`，所以要用乾淨的 broker 跑）。
+
+#### HTTP 端點
+
+只移植三個 actuator 探針路徑。Gateway 的 `/tymg/health/consumer` 轉到 Backend 的 `/tymb/health/consumer`，Backend 沒有這個路由，也沒有任何程式或清單呼叫 consumer Service（`ty-multiverse-consumer:80`）。Gateway `env/local.properties` 的 `CONSUMER_SWAGGER_URL` 沒有程式引用。`/people/**`、`/weapons/**`、`/people-images/**` 不移植。
+
+#### 本機執行
+
+```
+cd rust
+$env:CONSUMER_DATABASE_URL='postgres://postgres:test@localhost:55432/postgres'
+$env:CONSUMER_AMQP_URL='amqp://fixture:fixture@127.0.0.1:55673/consumer-integration'
+$env:SERVER_PORT='18081'
+cargo run --locked
+curl http://localhost:18081/actuator/health/readiness
+```
+
+端對端測試（`tests/runtime.rs`，`#[ignore]`）：`pwsh -File rust/tests/run-runtime.ps1` 啟動一次性 RabbitMQ 4.1.8 與 PostgreSQL 16.11，跑四個測試：讀取回覆、寫入只提交一次且重送回放、`docker pause` DB 時停止消費（不 ack、不進 DLQ、readiness 503）並在恢復後完成、關機時進行中的訊息回到佇列。也可以自備容器，設定 `CONSUMER_TEST_AMQP_URL`、`CONSUMER_TEST_POSTGRES_URL`、`CONSUMER_TEST_PG_CONTAINER` 後執行 `cargo test --locked --test runtime -- --ignored --test-threads=1`。
+
+#### 映像
+
+`docker buildx build --platform linux/arm64 --target runtime -f rust/Dockerfile .`：cargo-chef 依賴層 → `cargo build --release --bin ty-multiverse-consumer` → `gcr.io/distroless/cc-debian12:nonroot`（固定 digest，uid 65532，沒有 shell），映像內只有 binary。2026-11-30 本機 buildx（QEMU）建出 linux/arm64 映像 14 MB，在 arm64 模擬下啟動，缺少設定時以 exit 2 結束。尚未接上 Jenkins 和 k8s 清單，切換前還要改 Deployment：image、移除 `JAVA_OPTS`、調低記憶體 request/limit、`readOnlyRootFilesystem: true`。
 
 ## 建置成本（先解決）
 
