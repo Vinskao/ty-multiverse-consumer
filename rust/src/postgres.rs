@@ -127,6 +127,130 @@ impl OutboxEvent<'_> {
     }
 }
 
+/// The database clock in the two shapes Java writes: `LocalDateTime.now()` and
+/// `Instant.now()` as Jackson serializes them (JVM zone assumed UTC).
+pub struct Clock {
+    /// ISO_LOCAL_DATE_TIME: trailing fraction zeros dropped, e.g. `2026-11-02T07:22:07.6039`.
+    pub local: String,
+    /// ISO_INSTANT: fraction in groups of three digits, e.g. `2026-11-02T07:22:07.603900Z`.
+    pub instant: String,
+}
+
+impl Clock {
+    pub async fn now(connection: &mut PgConnection) -> Result<Self, sqlx::Error> {
+        let (seconds, micros) = sqlx::query_as::<_, (String, i64)>(
+            "SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'),
+                    extract(microseconds FROM t)::int8 % 1000000
+             FROM (SELECT clock_timestamp() AS t) now",
+        )
+        .fetch_one(connection)
+        .await?;
+        Ok(Self::from_parts(&seconds, micros))
+    }
+
+    pub fn from_parts(seconds: &str, micros: i64) -> Self {
+        let local = match micros {
+            0 => String::new(),
+            _ => format!(".{micros:06}").trim_end_matches('0').to_owned(),
+        };
+        let instant = match micros {
+            0 => String::new(),
+            _ if micros % 1000 == 0 => format!(".{:03}", micros / 1000),
+            _ => format!(".{micros:06}"),
+        };
+        Self {
+            local: format!("{seconds}{local}"),
+            instant: format!("{seconds}{instant}Z"),
+        }
+    }
+}
+
+/// `tw.com.ty.common.event.BusinessEvent` written by `BusinessEventRecorder`:
+/// the outbox `payload` column holds the whole serialized envelope.
+pub struct BusinessEvent<'a> {
+    /// Operation prefix such as `people.update`; the outcome suffix is added here.
+    pub operation: &'a str,
+    pub aggregate_type: &'a str,
+    pub aggregate_id: Option<&'a str>,
+    pub request_id: &'a str,
+}
+
+impl BusinessEvent<'_> {
+    pub async fn succeeded(&self, connection: &mut PgConnection, payload: serde_json::Value) -> Result<(), sqlx::Error> {
+        self.record(connection, "succeeded", payload, serde_json::Value::Null).await
+    }
+
+    /// `ErrorInfo.of(exception simple name, message)`: first line only, at most 500 characters.
+    pub async fn failed(&self, connection: &mut PgConnection, code: &str, message: &str) -> Result<(), sqlx::Error> {
+        let first_line = message.lines().next().unwrap_or_default();
+        let message: String = first_line.chars().take(500).collect();
+        let error = serde_json::json!({"code": code, "message": message});
+        self.record(connection, "failed", serde_json::json!({}), error).await
+    }
+
+    async fn record(
+        &self,
+        connection: &mut PgConnection,
+        outcome: &str,
+        payload: serde_json::Value,
+        error: serde_json::Value,
+    ) -> Result<(), sqlx::Error> {
+        let event_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+            .fetch_one(&mut *connection)
+            .await?;
+        let clock = Clock::now(&mut *connection).await?;
+        let event_type = format!("{}.{outcome}", self.operation);
+        let envelope = serde_json::json!({
+            "eventId": event_id,
+            "eventType": event_type,
+            "aggregateType": self.aggregate_type,
+            "aggregateId": self.aggregate_id,
+            "requestId": self.request_id,
+            "occurredAt": clock.instant,
+            "actorId": null,
+            "source": "ty-multiverse-consumer",
+            "schemaVersion": 1,
+            "payload": payload,
+            "error": error,
+        });
+        OutboxEvent {
+            event_id: &event_id,
+            event_type: &event_type,
+            aggregate_type: self.aggregate_type,
+            aggregate_id: self.aggregate_id,
+            request_id: Some(self.request_id),
+            payload: &envelope,
+            occurred_at: &clock.instant,
+        }
+        .append(connection)
+        .await?;
+        Ok(())
+    }
+}
+
+/// A permanent business failure of a write handler.
+#[derive(Debug, PartialEq)]
+pub struct Failure {
+    /// Text of the Failed reply (Java's reply prefix included).
+    pub reply: String,
+    /// Simple class name of the Java exception, used as `error.code` of the failed event.
+    pub code: &'static str,
+    /// The raw exception message, used as `error.message` of the failed event.
+    pub message: String,
+}
+
+pub enum WriteOutcome {
+    Completed(serde_json::Value),
+    Failed(Failure),
+}
+
+/// Where a write's failed event goes (`<operation>.failed`).
+#[derive(Clone, Copy)]
+pub struct FailedEventTarget {
+    pub operation: &'static str,
+    pub aggregate_type: &'static str,
+}
+
 pub struct Inbox {
     pool: PgPool,
 }
@@ -158,6 +282,35 @@ impl Inbox {
     where
         F: for<'c> AsyncFnOnce(&'c mut PgConnection) -> Result<StoredReply, sqlx::Error>,
     {
+        self.execute_write(queue, request_id, None, async move |connection| {
+            Ok(match handler(connection).await? {
+                StoredReply::Completed(data) => WriteOutcome::Completed(data),
+                StoredReply::Failed(reply) => WriteOutcome::Failed(Failure {
+                    reply,
+                    code: "",
+                    message: String::new(),
+                }),
+            })
+        })
+        .await
+    }
+
+    /// Like [`Inbox::execute`], and on a business failure also records the
+    /// `<operation>.failed` event. Java writes that event in a new transaction
+    /// after the business transaction rolled back; here the business work is
+    /// rolled back to its savepoint first and the failed event is appended to the
+    /// outer transaction, so it commits atomically with the stored Failed reply
+    /// and a redelivery replays the reply without a second event.
+    pub async fn execute_write<F>(
+        &self,
+        queue: Queue,
+        request_id: &str,
+        failed_event: Option<FailedEventTarget>,
+        handler: F,
+    ) -> Result<StoredReply, sqlx::Error>
+    where
+        F: for<'c> AsyncFnOnce(&'c mut PgConnection) -> Result<WriteOutcome, sqlx::Error>,
+    {
         if queue.is_read_only() {
             return Err(sqlx::Error::Protocol(
                 "read queue cannot use the inbox".into(),
@@ -181,11 +334,26 @@ impl Inbox {
             == 1;
         let reply = if claimed {
             let mut work = transaction.begin().await?;
-            let reply = handler(work.as_mut()).await?;
-            match &reply {
-                StoredReply::Completed(_) => work.commit().await?,
-                StoredReply::Failed(_) => work.rollback().await?,
-            }
+            let reply = match handler(work.as_mut()).await? {
+                WriteOutcome::Completed(data) => {
+                    work.commit().await?;
+                    StoredReply::Completed(data)
+                }
+                WriteOutcome::Failed(failure) => {
+                    work.rollback().await?;
+                    if let Some(target) = failed_event {
+                        BusinessEvent {
+                            operation: target.operation,
+                            aggregate_type: target.aggregate_type,
+                            aggregate_id: None,
+                            request_id,
+                        }
+                        .failed(&mut transaction, failure.code, &failure.message)
+                        .await?;
+                    }
+                    StoredReply::Failed(failure.reply)
+                }
+            };
             sqlx::query(
                 "UPDATE consumer_request_inbox SET reply = $3, completed_at = clock_timestamp()
                  WHERE queue = $1 AND request_id = $2",
@@ -226,5 +394,22 @@ impl Inbox {
         .execute(&self.pool)
         .await?
         .rows_affected())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Clock;
+
+    #[test]
+    fn clock_formats_match_jackson_local_date_time_and_instant() {
+        let at = |micros| {
+            let clock = Clock::from_parts("2026-11-02T07:22:07", micros);
+            (clock.local, clock.instant)
+        };
+        assert_eq!(at(603916), ("2026-11-02T07:22:07.603916".into(), "2026-11-02T07:22:07.603916Z".into()));
+        assert_eq!(at(603900), ("2026-11-02T07:22:07.6039".into(), "2026-11-02T07:22:07.603900Z".into()));
+        assert_eq!(at(600000), ("2026-11-02T07:22:07.6".into(), "2026-11-02T07:22:07.600Z".into()));
+        assert_eq!(at(0), ("2026-11-02T07:22:07".into(), "2026-11-02T07:22:07Z".into()));
     }
 }
