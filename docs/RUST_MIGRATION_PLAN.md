@@ -91,7 +91,7 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 ### 正式 fixture 覆蓋
 
 - 另以正式唯讀請求和 Consumer 回覆日誌配對，補上 `people-batch-damage`、`weapon-get-by-owner`、`weapon-exists`。目前有八個佇列的正式格式 fixture。
-- 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。保留這七個佇列的驗收要求。
+- 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。這七個佇列改以 Java 程式推導的測試驗收（見「已移植並驗證的寫入佇列」），切換前仍建議在測試環境以 Java 重放比對。
 - `damage-calculation` 的單一訂閱者透過 RabbitMQ channel 和連線 IP 核對為 Java `ty-multiverse-consumer` Pod。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。是否有歷史流量或外部發布者仍待確認。
 
 ### 已移植並驗證的讀取佇列
@@ -105,6 +105,75 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 - `people-batch-damage` 依 Default（人物三項能力加武器 `base_damage`）、BonusAttribute（人物 `attributes` 在武器 `bonus_attributes` 內則加 `bonus_damage`）、StateEffect（人物 `state_attributes` 在武器 `state_attributes` 內則加 `base_damage * 0.05`）依序計算，最後以 Java `Math.round` 語意取整。名稱以 `name IN` 精確比對，重複的找不到名稱會重複列出。
 
 尚未移植：Redis 快取與 `people-get-all` 的五分鐘去重（Rust 版每次直接查詢），以及 Java 讀取失敗時的 `獲取角色列表失敗: ...` 等包裝文字（基礎設施錯誤在 Rust 走重試／斷路器）。
+
+### 已移植並驗證的寫入佇列（2026-11-30）
+
+`rust/src/writes.rs` 的 `writes::handle` 涵蓋 `people-insert`、`people-insert-multiple`、`people-update`、`people-delete-all`、`weapon-save`、`weapon-delete`、`weapon-delete-all`。每個請求都在 `Inbox::execute_write` 內執行：去重、業務 SQL、outbox 事件與保存的回覆同屬一個交易。
+
+```mermaid
+flowchart TD
+    A[寫入請求] --> B{queue + requestId 已有回覆}
+    B -->|有| R[回放保存的回覆，不寫資料、不發事件]
+    B -->|沒有| S[savepoint 內：轉換 payload、業務 SQL、succeeded 事件]
+    S -->|成功| C[提交 savepoint，保存 Completed 回覆]
+    S -->|業務失敗：轉換錯誤、樂觀鎖、22xxx／23xxx| F[回滾 savepoint]
+    F --> E[外層交易寫入 failed 事件與 Failed 回覆]
+    S -->|其他資料庫錯誤| X[整個交易回滾，不保存回覆，交給重試／斷路器]
+    C & E --> T[提交]
+```
+
+#### Java 基準從哪裡來
+
+- 正式環境沒有設定 `RABBITMQ_LEGACY_ENABLED`，`application.yml` 預設為 false，所以實際處理寫入佇列的是 `ReactivePeopleConsumer`、`ReactiveWeaponConsumer`。回覆資料、錯誤字首、SQL 語意依這兩個 listener 與 `PeopleService`、`WeaponService`。
+- **正式 Java 目前不寫任何業務事件。** `withSucceededEvent`／`recordFailedQuietly`／`recordAfter` 只出現在 legacy 的 `PeopleConsumer`、`WeaponConsumer`。Rust 依 legacy listener 的事件格式寫入 outbox，切換後 `tymb-events` 才會開始收到寫入事件，下游要能接受。
+- 寫入佇列沒有正式 fixture。測試的預期 JSON 依 Java 程式推導，並在 `rust/tests/postgres/writes.rs` 註明。
+
+#### 已驗證的行為
+
+| 佇列 | SQL 語意 | 成功回覆 | succeeded 事件（aggregate_id／payload） |
+|---|---|---|---|
+| `people-insert` | 無 `version` → INSERT 非 null 欄位、version 0；有 `version` → 更新所有欄位（含 null）`WHERE name AND version`，version+1，不符回 `Failed to update table [people]; Version does not match for row with Id [name]` | People 實體（`embedding` 回傳 payload 的值） | name／`{"after": 快照}` |
+| `people-update` | 依 name 讀出現有列，非 null 欄位覆蓋，`updatedAt` 為現在時間，version+1 的樂觀鎖更新；payload 的 version 不使用 | 合併後實體 | name／`{"changedFields","before","after"}` 或沒有 before 時 `{"after"}` |
+| `people-insert-multiple` | 逐筆 `ON CONFLICT (name) DO UPDATE`，不更新 `created_at`、`version`；`createdAt` 預設現在、`updatedAt` 一律現在 | 實體陣列（version 維持 payload 值，可能為 null）；null payload 回 `[]` | null／`{"count","names"}` |
+| `people-delete-all` | `count` 後 `DELETE FROM people` | `null` | null／`{}` |
+| `weapon-save` | `ON CONFLICT (weapon)` upsert，null 欄位改為 `''`、`0`、`{}`，version 重設 0，不更新 `created_at` | RETURNING 結果，`bonusAttributes`、`stateAttributes`、`embedding` 一律 null | weapon／diff |
+| `weapon-delete` | `DELETE ... WHERE weapon = $1`（大小寫精確），不存在也成功 | `true` | weapon／`{"weapon": name}` |
+| `weapon-delete-all` | `DELETE FROM weapon` | `"所有武器已刪除"` | null／`{}` |
+
+Failed 回覆文字：people 三個寫入直接用例外訊息，其餘加上 reactive listener 的字首（`保存武器失敗: `、`刪除武器失敗: `、`刪除所有角色失敗: `、`批量刪除武器失敗: `）。failed 事件的 `error.code` 是 Java 例外類名（`OptimisticLockingFailureException`、`DuplicateKeyException`、`IllegalArgumentException`、`RuntimeException` 等），`error.message` 是沒有字首的第一行，最多 500 字。事件信封與 common `BusinessEvent` 相同：`eventId`（`gen_random_uuid()`）、`eventType`、`aggregateType`、`aggregateId`、`requestId`、`occurredAt`（Jackson ISO instant，三位一組小數）、`actorId: null`、`source: ty-multiverse-consumer`、`schemaVersion: 1`、`payload`、`error`。`embedding` 欄位從不讀寫（Java 兩個實體都標 `@Transient`）。
+
+照搬的 Java 問題（測試已鎖定）：`people-update` 的「找不到就新增」分支永遠因樂觀鎖失敗；DB 中 `version` 為 NULL 的人物無法更新；`weapon-save` 回覆缺陣列欄位，diff 因此把陣列記成「變成 null」。
+
+#### failed 事件的設計
+
+Java 在業務交易回滾後另開交易寫 failed 事件，寫入失敗會被吞掉。Rust 讓 handler 回傳 `WriteOutcome::Failed(Failure)`，`Inbox::execute_write` 先回滾業務 savepoint，再在外層交易寫入 failed 事件與 Failed 回覆後一起提交。業務寫入不會留下，同一 requestId 重送只回放回覆，不會產生第二筆事件。failed 事件若寫入失敗，整個交易回滾並重試，不會吞掉錯誤。
+
+#### 與 Java 刻意不同的地方
+
+- 所有寫入與事件都在單一交易：`people-insert-multiple` 在 Java 是並發寫入後另開交易記事件；Rust 依輸入順序寫入，中途失敗整批不留。
+- Java 不回覆的情況，Rust 回 Failed：`people-insert`／`people-update` 的 null payload（Java 空 Mono 直接 ack）、`weapon-save` 的 payload 轉換錯誤或 null（在 reactive chain 外拋出，nack），`weapon-delete` 的非字串 payload（ClassCastException，nack）。
+- 轉換錯誤與資料庫錯誤的訊息文字由 Rust 自行產生（Jackson 與 Spring 的 `executeMany; SQL [...]` 前綴無法逐字重現），例外類名維持一致。時間字串由 PostgreSQL 解析，接受的格式比 Jackson 寬。
+- 非業務的資料庫錯誤不回 Failed，交給重試與斷路器（與讀取佇列相同的規則）。
+
+#### Redis 快取
+
+Java 寫入後清除 `people`／`weapon` 的 Redis 快取。Rust 讀取不使用快取，所以切換後不必清除。**Java 與 Rust 不可同時消費**：Java 讀取會繼續使用快取，若同時運作，Rust 的寫入不會清除 Java 的快取，Java 會回傳舊資料；兩邊的請求去重也不共用。切換時先停 Java、再啟 Rust。
+
+#### 驗證方式
+
+```
+cd rust
+cargo test --locked
+CONSUMER_TEST_POSTGRES_URL=postgres://postgres:test@localhost:55432/postgres cargo test --locked --test postgres -- --ignored --test-threads=1
+```
+
+每個佇列至少涵蓋：成功回覆、資料表狀態與 outbox 列；同一 requestId 重送回放原回覆且不再寫入或發事件；業務失敗回 Failed、不寫業務資料、留下 failed 事件。兩個 delete-all 沒有業務失敗，改測資料庫錯誤時不保存回覆、不寫事件。每個測試使用自己的 schema，可重跑也可並行。
+
+#### 待確認
+
+- 正式 `people` 表的欄位預設值：Spring Data 新增時省略 null 欄位，Rust 照做，結果取決於 DB 預設值。
+- JVM 時區：Rust 以 UTC 產生 `LocalDateTime.now()` 對應的時間。若正式 Pod 設定了其他時區，`createdAt`／`updatedAt` 會不同。
+- 下游是否準備好接收寫入事件（正式 Java 目前不產生）。
 
 ### Lapin transport 與本機 Broker
 
