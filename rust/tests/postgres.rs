@@ -54,7 +54,25 @@ const PEOPLE_COLUMNS: &str = "name_original, code_name, name, physic_power, magi
     origin_army_id, origin_army_name, gave_birth, email, age, proxy, base_attributes, bonus_attributes,
     state_attributes, created_at, updated_at, version";
 
-async fn read_schema_pool() -> PgPool {
+const OUTBOX_TABLE: &str = "CREATE TABLE business_event_outbox (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id UUID NOT NULL UNIQUE,
+    event_type VARCHAR(128) NOT NULL,
+    aggregate_type VARCHAR(64) NOT NULL,
+    aggregate_id VARCHAR(255),
+    request_id VARCHAR(128),
+    payload JSONB NOT NULL,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at TIMESTAMPTZ,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+)";
+
+/// Recreates `schema` with the production people/weapon shape (no pgvector column)
+/// and the existing outbox table, so each test starts clean and can be rerun.
+async fn schema_pool(schema: &str) -> PgPool {
     let url = std::env::var("CONSUMER_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL required");
     let admin = PgPool::connect(&url).await.unwrap();
     let columns: Vec<String> = PEOPLE_COLUMNS
@@ -71,19 +89,27 @@ async fn read_schema_pool() -> PgPool {
         })
         .collect();
     sqlx::raw_sql(&format!(
-        "DROP SCHEMA IF EXISTS read_handlers_test CASCADE; CREATE SCHEMA read_handlers_test;
-         CREATE TABLE read_handlers_test.people ({});
-         CREATE TABLE read_handlers_test.weapon (
+        "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.people ({});
+         CREATE TABLE {schema}.weapon (
            weapon text PRIMARY KEY, owner text, attributes text, base_damage integer, bonus_damage integer,
            bonus_attributes text[], state_attributes text[], created_at timestamp, updated_at timestamp, version bigint
-         );",
+         );
+         SET search_path = {schema}; {OUTBOX_TABLE};",
         columns.join(", ")
     ))
     .execute(&admin)
     .await
     .unwrap();
+    admin.close().await;
     let separator = if url.contains('?') { '&' } else { '?' };
-    PgPool::connect(&format!("{url}{separator}options=-csearch_path%3Dread_handlers_test")).await.unwrap()
+    let pool = PgPool::connect(&format!("{url}{separator}options=-csearch_path%3D{schema}")).await.unwrap();
+    Inbox::new(pool.clone()).migrate().await.unwrap();
+    pool
+}
+
+async fn read_schema_pool() -> PgPool {
+    schema_pool("read_handlers_test").await
 }
 
 fn request(payload: serde_json::Value) -> ty_multiverse_consumer::AsyncRequest {
@@ -247,32 +273,12 @@ async fn append_fixture(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn writes_and_outbox_commit_once_and_roll_back_together() {
-    let url =
-        std::env::var("CONSUMER_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL required");
-    let pool = PgPool::connect(&url).await.unwrap();
-    sqlx::raw_sql(
-        "CREATE TABLE fixture_write (request_id text NOT NULL);
-         CREATE TABLE business_event_outbox (
-            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            event_id UUID NOT NULL UNIQUE,
-            event_type VARCHAR(128) NOT NULL,
-            aggregate_type VARCHAR(64) NOT NULL,
-            aggregate_id VARCHAR(255),
-            request_id VARCHAR(128),
-            payload JSONB NOT NULL,
-            occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            published_at TIMESTAMPTZ,
-            attempt_count INTEGER NOT NULL DEFAULT 0,
-            next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            last_error TEXT,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-         )",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    let pool = schema_pool("inbox_outbox_test").await;
+    sqlx::raw_sql("CREATE TABLE fixture_write (request_id text NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
     let inbox = Inbox::new(pool.clone());
-    inbox.migrate().await.unwrap();
 
     let rolled_back = inbox
         .execute(Queue::PeopleInsert, "retry", async |db| {
