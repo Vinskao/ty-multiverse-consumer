@@ -17,6 +17,9 @@
     <properties>
         <java.version>21</java.version>
         <env>local</env>
+        <jackson-bom.version>2.21.7</jackson-bom.version>
+        <netty.version>4.1.137.Final</netty.version>
+        <rabbit-amqp-client.version>5.34.0</rabbit-amqp-client.version>
     </properties>
     
     <dependencies>
@@ -255,4 +258,4 @@
             </activation>
         </profile>
     </profiles>
-</project> 
+</project>
