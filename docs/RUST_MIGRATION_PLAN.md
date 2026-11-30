@@ -94,6 +94,18 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 - 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。保留這七個佇列的驗收要求。
 - `damage-calculation` 的單一訂閱者透過 RabbitMQ channel 和連線 IP 核對為 Java `ty-multiverse-consumer` Pod。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。是否有歷史流量或外部發布者仍待確認。
 
+### 已移植並驗證的讀取佇列
+
+`rust/src/handlers.rs` 的 `PeopleReads`、`WeaponReads` 已涵蓋 `people-get-all`、`people-get-by-name`、`people-get-names`、`people-batch-damage`、`weapon-get-all`、`weapon-get-by-name`、`weapon-get-by-owner`、`weapon-exists`（`damage-calculation` 尚未移植）。以 SQL `jsonb_build_object` 產生與 Jackson 相同的欄位名與 null，時間欄位為 `2026-11-02T07:22:07.603916` 格式。驗證在 `rust/tests/postgres.rs`（隔離 PostgreSQL，`--ignored`）：八個佇列的 fixture 與有資料的案例，另有傷害計算單元測試。
+
+與 Java 一致的語意：
+
+- `people-get-by-name` 以 `LOWER(name) = LOWER($1)` 比對；`weapon-get-by-name` 以主鍵精確比對。找不到時回 Failed，文字沿用 Java 的 `角色不存在: <name>` 與 `武器不存在: <name>`（fixture 內的錯誤文字是合成值，測試只比對其餘欄位）。
+- `people-get-all`、`people-get-names`、`weapon-get-all` 沒有 ORDER BY，與 Java 的 `findAll` 相同，順序取決於資料庫。
+- `people-batch-damage` 依 Default（人物三項能力加武器 `base_damage`）、BonusAttribute（人物 `attributes` 在武器 `bonus_attributes` 內則加 `bonus_damage`）、StateEffect（人物 `state_attributes` 在武器 `state_attributes` 內則加 `base_damage * 0.05`）依序計算，最後以 Java `Math.round` 語意取整。名稱以 `name IN` 精確比對，重複的找不到名稱會重複列出。
+
+尚未移植：Redis 快取與 `people-get-all` 的五分鐘去重（Rust 版每次直接查詢），以及 Java 讀取失敗時的 `獲取角色列表失敗: ...` 等包裝文字（基礎設施錯誤在 Rust 走重試／斷路器）。
+
 ### Lapin transport 與本機 Broker
 
 ```mermaid
