@@ -186,8 +186,17 @@ impl CircuitBreaker {
         }
     }
 
-    fn open(&mut self, now: Duration) {
-        self.next_probe = Some(now.saturating_add(HEALTH_PROBE_INTERVAL));
+    /// Open the circuit: stop taking deliveries and probe again after the interval.
+    pub fn open(&mut self, now: Duration) {
+        if self.next_probe.is_none() {
+            self.next_probe = Some(now.saturating_add(HEALTH_PROBE_INTERVAL));
+        }
+    }
+
+    /// True while the circuit is open and a probe is due, so the runtime only
+    /// runs the (async) DB and broker checks when `poll_health` will use them.
+    pub fn probe_due(&self, now: Duration) -> bool {
+        self.next_probe.is_some_and(|due| now >= due)
     }
 
     /// Resume a parked read by publishing its failure, without querying again.
