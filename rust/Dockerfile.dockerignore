@@ -3,6 +3,7 @@
 !rust/Dockerfile
 !rust/Cargo.toml
 !rust/Cargo.lock
+!rust/rust-toolchain.toml
 !rust/src/
 !rust/src/**
 !rust/tests/

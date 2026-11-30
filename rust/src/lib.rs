@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod delivery;
+pub mod handlers;
 pub mod postgres;
 pub mod rabbitmq;
 

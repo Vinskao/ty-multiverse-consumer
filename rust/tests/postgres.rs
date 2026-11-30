@@ -5,6 +5,48 @@ use ty_multiverse_consumer::{
     postgres::{Inbox, OutboxEvent, OutboxRelay, RelayOutcome},
 };
 
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn weapon_read_handlers_match_production_fixtures() {
+    use ty_multiverse_consumer::{handlers::WeaponReads, AsyncRequest, AsyncResult};
+
+    let url = std::env::var("CONSUMER_TEST_POSTGRES_URL").expect("disposable PostgreSQL URL required");
+    let pool = PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE weapon (
+          weapon text PRIMARY KEY, owner text, attributes text, base_damage integer, bonus_damage integer,
+          bonus_attributes text[], state_attributes text[], created_at timestamp, updated_at timestamp, version bigint
+        );
+        INSERT INTO weapon (weapon, owner, base_damage, bonus_attributes, created_at, version)
+        VALUES ('Fixture Sword', 'Fixture Owner', 7, ARRAY['fire'], '2026-11-02 07:22:07.603916', 3);",
+    ).execute(&pool).await.unwrap();
+    let reads = WeaponReads::new(pool);
+
+    for (queue, fixture) in [
+        (Queue::WeaponExists, include_str!("../../tests/fixtures/weapon-exists/production-shape.json")),
+        (Queue::WeaponGetByOwner, include_str!("../../tests/fixtures/weapon-get-by-owner/production-shape.json")),
+    ] {
+        let fixture: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        let request: AsyncRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
+        let StoredReply::Completed(data) = reads.handle(queue, &request).await.unwrap() else {
+            panic!("expected a successful read");
+        };
+        let timestamp = fixture["reply"]["timestamp"].as_str().unwrap();
+        let actual = AsyncResult::completed(&request.request_id, data, timestamp);
+        assert_eq!(serde_json::to_value(actual).unwrap(), fixture["reply"]);
+    }
+    let mut request: AsyncRequest = serde_json::from_value(json!({"requestId": "positive", "payload": "Fixture Sword"})).unwrap();
+    assert_eq!(reads.handle(Queue::WeaponExists, &request).await.unwrap(), StoredReply::Completed(json!(true)));
+    request.payload = Some(json!("Fixture Owner"));
+    assert_eq!(reads.handle(Queue::WeaponGetByOwner, &request).await.unwrap(), StoredReply::Completed(json!([{
+         "weapon": "Fixture Sword", "owner": "Fixture Owner", "attributes": null, "baseDamage": 7,
+         "bonusDamage": null, "bonusAttributes": ["fire"], "stateAttributes": null, "embedding": null,
+         "createdAt": "2026-11-02T07:22:07.603916", "updatedAt": null, "version": 3
+    }])));
+    request.payload = Some(json!(7));
+    assert!(matches!(reads.handle(Queue::WeaponExists, &request).await.unwrap(), StoredReply::Failed(_)));
+}
+
 async fn append_fixture(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
     OutboxEvent {
         event_id: "00000000-0000-4000-8000-000000000011",
