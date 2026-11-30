@@ -92,7 +92,7 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 
 - 另以正式唯讀請求和 Consumer 回覆日誌配對，補上 `people-batch-damage`、`weapon-get-by-owner`、`weapon-exists`。目前有八個佇列的正式格式 fixture。
 - 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。保留這七個佇列的驗收要求。
-- `damage-calculation` 有一個訂閱者。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。仍需查 broker 歷史流量或外部發布者，再決定是否退役。
+- `damage-calculation` 的單一訂閱者透過 RabbitMQ channel 和連線 IP 核對為 Java `ty-multiverse-consumer` Pod。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。是否有歷史流量或外部發布者仍待確認。
 
 ### Lapin transport 與本機 Broker
 
@@ -123,13 +123,20 @@ flowchart TD
     B -->|已有提交| C[讀取已保存的回覆]
     B -->|取得| D[在 savepoint 內執行業務更新與既有 outbox insert]
     D -->|成功| E[保存成功回覆並提交]
+    E --> O[Outbox relay 鎖定到期事件]
+    O -->|確認已路由| P[更新 published_at]
+    O -->|發布失敗| Q[更新 attempt_count 與下次時間]
     D -->|永久失敗| F[回滾 savepoint，保存 Failed 回覆並提交]
     D -->|資料庫錯誤| G[回滾整個交易]
 ```
 
-開發先用隔離 PostgreSQL 測試定義併發重送、資料與 outbox 回滾，以及永久失敗回覆的回放。使用 `0001_consumer_request_inbox.sql` 加入 `(queue, request_id)` 主鍵。PostgreSQL 唯一鍵負責序列化相同請求。持久回覆、業務 handler 與既有 `business_event_outbox` 寫入共用一個交易。保留七天，清除每批最多 1000 筆，略過鎖定列。背景 relay 與清除排程仍需接到執行程序。
+開發先用隔離 PostgreSQL 測試定義併發重送、資料與 outbox 回滾，以及永久失敗回覆的回放。使用 `0001_consumer_request_inbox.sql` 加入 `(queue, request_id)` 主鍵。PostgreSQL 唯一鍵負責序列化相同請求。持久回覆、業務 handler 與既有 `business_event_outbox` 寫入共用一個交易。保留七天，清除每批最多 1000 筆，略過鎖定列。
 
-執行 `pwsh -File rust/tests/run-postgres.ps1`。runner 以一次性密碼、loopback 埠啟動 PostgreSQL 16.11 測試容器。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
+Relay 依既有 `occurred_at, id` 順序選擇到期事件並鎖定列。透過 Lapin 發送到 `tymb-event-exchange`，使用 `event.<eventType>` 和既有 event ID，最多等五秒確認。未確認或無路由的事件保留，退避從 2 秒開始倍增、上限 300 秒。寫回資料庫前若程序中止，事件可能重送，下游沿用 event ID 去重。輪詢／清除排程、部署設定及告警接線仍需接到執行程序。
+
+執行 `pwsh -File rust/tests/run-postgres.ps1` 驗證交易，再用 `pwsh -File rust/tests/run-rabbitmq.ps1 -WithPostgres` 同時啟動兩個隔離容器，驗證既有 outbox 列發到 RabbitMQ 後才標記已發布。runner 使用一次性密碼與 loopback 埠。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
+
+GitHub Actions 的 Rust integration 工作在對應路徑變更時跑相同測試。這條工作使用 GitHub runner 上的隔離容器，和 OKE 的 Jenkins 部署分開。
 
 ## 建置成本（先解決）
 
@@ -138,6 +145,7 @@ flowchart TD
 - Dockerfile 用 `cargo-chef` 分層，依賴層只在 `Cargo.lock` 變動時重編；
 - 或在本機／GitHub Actions 建 ARM64 映像再推送，Jenkins 只負責部署；
 - 目標：一般程式修改的 build 在 10 分鐘內。
+- Lapin 與 SQLx 首次加入後，外部 emulated ARM64 測試映像冷建置的依賴烘焙加測試超過 14 分鐘。應在 OKE 之外準備並持久保存依賴快取。完整 runtime 映像與其暖建置尚無量測值。
 
 ## 驗收
 

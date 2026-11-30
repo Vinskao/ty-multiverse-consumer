@@ -2,7 +2,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use ty_multiverse_consumer::{
     delivery::{Queue, StoredReply},
-    postgres::{Inbox, OutboxEvent},
+    postgres::{Inbox, OutboxEvent, OutboxRelay, RelayOutcome},
 };
 
 async fn append_fixture(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
@@ -140,4 +140,101 @@ async fn writes_and_outbox_commit_once_and_roll_back_together() {
     assert_eq!(inbox.prune_expired().await.unwrap(), 0);
     sqlx::query("UPDATE consumer_request_inbox SET completed_at = now() - interval '8 days' WHERE request_id = 'retry'").execute(&pool).await.unwrap();
     assert_eq!(inbox.prune_expired().await.unwrap(), 1);
+
+    let relay = OutboxRelay::new(pool.clone());
+    assert_eq!(
+        relay
+            .publish_next(async |event| {
+                assert_eq!(event.event_type, "people.insert.succeeded");
+                assert_eq!(event.event_id, "00000000-0000-4000-8000-000000000011");
+                Err("fixture publish returned")
+            })
+            .await
+            .unwrap(),
+        RelayOutcome::Deferred {
+            attempt: 1,
+            delay_seconds: 2
+        }
+    );
+    assert_eq!(
+        relay
+            .publish_next(async |_| panic!("event is in backoff"))
+            .await
+            .unwrap(),
+        RelayOutcome::Empty
+    );
+    sqlx::query("UPDATE business_event_outbox SET next_attempt_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    if let Ok(amqp_url) = std::env::var("CONSUMER_TEST_AMQP_URL") {
+        use lapin::{
+            options::*, types::FieldTable, Connection, ConnectionProperties, ExchangeKind,
+        };
+        use ty_multiverse_consumer::rabbitmq::Publisher;
+
+        let connection = Connection::connect(&amqp_url, ConnectionProperties::default())
+            .await
+            .unwrap();
+        let channel = connection.create_channel().await.unwrap();
+        channel
+            .exchange_declare(
+                "tymb-event-exchange",
+                ExchangeKind::Topic,
+                ExchangeDeclareOptions::default(),
+                FieldTable::default(),
+            )
+            .await
+            .unwrap();
+        channel
+            .queue_declare(
+                "relay-events",
+                QueueDeclareOptions::default(),
+                FieldTable::default(),
+            )
+            .await
+            .unwrap();
+        channel
+            .queue_bind(
+                "relay-events",
+                "tymb-event-exchange",
+                "event.people.insert.succeeded",
+                QueueBindOptions::default(),
+                FieldTable::default(),
+            )
+            .await
+            .unwrap();
+        let publisher = Publisher::open(&connection, &[]).await.unwrap();
+        assert_eq!(
+            relay.publish_rabbit_next(&publisher).await.unwrap(),
+            RelayOutcome::Published
+        );
+        let delivered = channel
+            .basic_get("relay-events", BasicGetOptions { no_ack: true })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            delivered
+                .delivery
+                .properties
+                .message_id()
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "00000000-0000-4000-8000-000000000011"
+        );
+    } else {
+        assert_eq!(
+            relay.publish_next(async |_| Ok(())).await.unwrap(),
+            RelayOutcome::Published
+        );
+    }
+    let published: (bool, i32, Option<String>) = sqlx::query_as(
+        "SELECT published_at IS NOT NULL, attempt_count, last_error FROM business_event_outbox",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(published, (true, 2, None));
 }

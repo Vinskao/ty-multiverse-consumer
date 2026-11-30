@@ -16,6 +16,7 @@ const ATTEMPT_HEADER: &str = "x-ty-consumer-attempt";
 pub enum TransportError {
     Broker(lapin::Error),
     Unconfirmed,
+    ConfirmTimeout,
     InvalidAttempt,
 }
 
@@ -30,6 +31,7 @@ impl fmt::Display for TransportError {
         match self {
             Self::Broker(error) => write!(f, "{error}"),
             Self::Unconfirmed => f.write_str("mandatory publish was not confirmed and routed"),
+            Self::ConfirmTimeout => f.write_str("publisher confirm timed out"),
             Self::InvalidAttempt => f.write_str("invalid Consumer retry attempt"),
         }
     }
@@ -119,6 +121,24 @@ impl Publisher {
             .await
     }
 
+    pub async fn event(
+        &self,
+        event_id: &str,
+        event_type: &str,
+        body: &[u8],
+    ) -> Result<(), TransportError> {
+        let route = format!("event.{event_type}");
+        let properties = BasicProperties::default()
+            .with_message_id(event_id.into())
+            .with_content_encoding("UTF-8".into());
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            self.publish_with_properties("tymb-event-exchange", &route, body, properties),
+        )
+        .await
+        .map_err(|_| TransportError::ConfirmTimeout)?
+    }
+
     pub async fn retry(
         &self,
         queue: Queue,
@@ -159,6 +179,22 @@ impl Publisher {
         body: &[u8],
         headers: FieldTable,
     ) -> Result<(), TransportError> {
+        self.publish_with_properties(
+            exchange,
+            route,
+            body,
+            BasicProperties::default().with_headers(headers),
+        )
+        .await
+    }
+
+    async fn publish_with_properties(
+        &self,
+        exchange: &str,
+        route: &str,
+        body: &[u8],
+        properties: BasicProperties,
+    ) -> Result<(), TransportError> {
         let confirm = self
             .channel
             .basic_publish(
@@ -169,8 +205,7 @@ impl Publisher {
                     ..Default::default()
                 },
                 body,
-                BasicProperties::default()
-                    .with_headers(headers)
+                properties
                     .with_delivery_mode(2)
                     .with_content_type("application/json".into()),
             )

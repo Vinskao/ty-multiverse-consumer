@@ -1,6 +1,101 @@
 use crate::delivery::{Queue, StoredReply};
 use sqlx::{types::Json, Acquire, PgConnection, PgPool};
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayOutcome {
+    Empty,
+    Published,
+    Deferred { attempt: i32, delay_seconds: i32 },
+}
+
+pub struct PendingEvent {
+    pub event_id: String,
+    pub event_type: String,
+    pub payload: serde_json::Value,
+}
+
+pub struct OutboxRelay {
+    pool: PgPool,
+}
+
+impl OutboxRelay {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn publish_rabbit_next(
+        &self,
+        publisher: &crate::rabbitmq::Publisher,
+    ) -> Result<RelayOutcome, sqlx::Error> {
+        self.publish_next(async |event| {
+            let body =
+                serde_json::to_vec(&event.payload).map_err(|_| "outbox serialization failed")?;
+            publisher
+                .event(&event.event_id, &event.event_type, &body)
+                .await
+                .map_err(|_| "outbox publisher did not confirm the routed event")
+        })
+        .await
+    }
+
+    /// Publish must return success only on routed confirmation and bound its wait time.
+    pub async fn publish_next<F>(&self, publish: F) -> Result<RelayOutcome, sqlx::Error>
+    where
+        F: for<'e> AsyncFnOnce(&'e PendingEvent) -> Result<(), &'static str>,
+    {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query_as::<_, (i64, String, String, Json<serde_json::Value>, i32)>(
+            "SELECT id, event_id::text, event_type, payload, attempt_count
+             FROM business_event_outbox
+             WHERE published_at IS NULL AND next_attempt_at <= now()
+             ORDER BY occurred_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((id, event_id, event_type, Json(payload), previous_attempts)) = row else {
+            tx.commit().await?;
+            return Ok(RelayOutcome::Empty);
+        };
+        let event = PendingEvent {
+            event_id,
+            event_type,
+            payload,
+        };
+        let outcome = match publish(&event).await {
+            Ok(()) => {
+                sqlx::query(
+                    "UPDATE business_event_outbox SET published_at = now(),
+                     attempt_count = attempt_count + 1, last_error = NULL WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+                RelayOutcome::Published
+            }
+            Err(reason) => {
+                let attempt = previous_attempts + 1;
+                let delay_seconds = (2_i32 << previous_attempts.clamp(0, 20)).min(300);
+                sqlx::query(
+                    "UPDATE business_event_outbox SET attempt_count = $2, last_error = $3,
+                     next_attempt_at = now() + ($4::int * interval '1 second') WHERE id = $1",
+                )
+                .bind(id)
+                .bind(attempt)
+                .bind(reason)
+                .bind(delay_seconds)
+                .execute(&mut *tx)
+                .await?;
+                RelayOutcome::Deferred {
+                    attempt,
+                    delay_seconds,
+                }
+            }
+        };
+        tx.commit().await?;
+        Ok(outcome)
+    }
+}
+
 pub struct OutboxEvent<'a> {
     pub event_id: &'a str,
     pub event_type: &'a str,

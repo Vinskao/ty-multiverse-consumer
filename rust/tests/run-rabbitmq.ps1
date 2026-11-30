@@ -1,3 +1,5 @@
+param([switch]$WithPostgres)
+
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $container = "consumer-rs-it-$([guid]::NewGuid().ToString('N'))"
@@ -39,6 +41,9 @@ try {
     $env:CONSUMER_TEST_AMQP_URL = "amqp://fixture:$($env:RABBITMQ_DEFAULT_PASS)@127.0.0.1:$port/consumer-integration"
     cargo +1.88.0 test --manifest-path (Join-Path $repo 'rust/Cargo.toml') --locked --test rabbitmq -- --ignored
     if ($LASTEXITCODE -ne 0) { throw 'RabbitMQ integration tests failed' }
+    if ($WithPostgres) {
+        & (Join-Path $PSScriptRoot 'run-postgres.ps1')
+    }
 } finally {
     if ($started) { docker stop $container | Out-Null }
     $env:RABBITMQ_DEFAULT_PASS = $oldPassword

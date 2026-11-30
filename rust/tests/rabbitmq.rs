@@ -124,5 +124,52 @@ async fn confirms_routes_delays_cancels_and_requeues() {
         publisher.reply(body).await,
         Err(TransportError::Unconfirmed)
     ));
+    admin
+        .exchange_declare(
+            "tymb-event-exchange",
+            lapin::ExchangeKind::Topic,
+            ExchangeDeclareOptions::default(),
+            FieldTable::default(),
+        )
+        .await
+        .unwrap();
+    admin
+        .queue_declare(
+            "fixture-events",
+            QueueDeclareOptions::default(),
+            FieldTable::default(),
+        )
+        .await
+        .unwrap();
+    admin
+        .queue_bind(
+            "fixture-events",
+            "tymb-event-exchange",
+            "event.people.insert.succeeded",
+            QueueBindOptions::default(),
+            FieldTable::default(),
+        )
+        .await
+        .unwrap();
+    publisher
+        .event("fixture-event", "people.insert.succeeded", body)
+        .await
+        .unwrap();
+    let event = admin
+        .basic_get("fixture-events", BasicGetOptions { no_ack: true })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.delivery.data, body);
+    assert_eq!(
+        event
+            .delivery
+            .properties
+            .message_id()
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "fixture-event"
+    );
     subscription.close().await.unwrap();
 }
