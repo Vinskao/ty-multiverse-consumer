@@ -18,3 +18,20 @@ COPY rust/tests/ tests/
 COPY rust/migrations/ migrations/
 COPY tests/fixtures/ /workspace/tests/fixtures/
 RUN cargo test --release --locked
+
+FROM chef AS builder
+COPY --from=planner /workspace/rust/recipe.json recipe.json
+RUN cargo chef cook --release --locked --bin ty-multiverse-consumer --recipe-path recipe.json
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/rust-toolchain.toml ./
+COPY rust/src/ src/
+COPY rust/migrations/ migrations/
+RUN cargo build --release --locked --bin ty-multiverse-consumer
+
+# Binary only: no shell, no package manager, runs as distroless "nonroot" (uid 65532).
+# rustls everywhere, so only glibc/libgcc from the cc image are needed.
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS runtime
+COPY --from=builder /workspace/rust/target/release/ty-multiverse-consumer /usr/local/bin/ty-multiverse-consumer
+USER 65532:65532
+EXPOSE 8081
+ENTRYPOINT ["/usr/local/bin/ty-multiverse-consumer"]
