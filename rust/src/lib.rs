@@ -5,6 +5,7 @@ pub mod delivery;
 pub mod handlers;
 pub mod postgres;
 pub mod rabbitmq;
+pub mod writes;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sqlx::{types::Json, PgPool, Row};
 use std::collections::HashMap;
 
-const WEAPON_JSON: &str = "jsonb_build_object(
+pub(crate) const WEAPON_JSON: &str = "jsonb_build_object(
     'weapon', weapon, 'owner', owner, 'attributes', attributes,
     'baseDamage', base_damage, 'bonusDamage', bonus_damage,
     'bonusAttributes', bonus_attributes, 'stateAttributes', state_attributes,
@@ -14,7 +14,7 @@ const WEAPON_JSON: &str = "jsonb_build_object(
     'updatedAt', updated_at, 'version', version
 )";
 
-const PEOPLE_JSON: &str = "jsonb_build_object(
+pub(crate) const PEOPLE_JSON: &str = "jsonb_build_object(
     'nameOriginal', name_original, 'codeName', code_name, 'name', name,
     'physicPower', physic_power, 'magicPower', magic_power, 'utilityPower', utility_power,
     'dob', dob, 'race', race, 'attributes', attributes, 'gender', gender,

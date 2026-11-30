@@ -6,6 +6,9 @@ use ty_multiverse_consumer::{
     postgres::{Inbox, OutboxEvent, OutboxRelay, RelayOutcome},
 };
 
+#[path = "postgres/writes.rs"]
+mod writes;
+
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn weapon_read_handlers_match_production_fixtures() {
