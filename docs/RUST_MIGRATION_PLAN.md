@@ -115,6 +115,22 @@ Adapter 自行宣告 namespaced DLQ 和寫入重試佇列。重試佇列使用 q
 
 此階段完成 RabbitMQ 操作介面。斷路器驅動全部訂閱、失敗後重連、SIGTERM 30 秒 drain 和 DB 工作仍需接至執行程序，未連至正式 Broker。首次上線宣告新佇列前須核對正式帳號的權限及拓撲，凡需變更正式既有拓撲須先確認。
 
+### SQLx 寫入交易與持久回放
+
+```mermaid
+flowchart TD
+    A[開始資料庫交易] --> B{取得 queue 與 request ID 唯一鍵}
+    B -->|已有提交| C[讀取已保存的回覆]
+    B -->|取得| D[在 savepoint 內執行業務更新與既有 outbox insert]
+    D -->|成功| E[保存成功回覆並提交]
+    D -->|永久失敗| F[回滾 savepoint，保存 Failed 回覆並提交]
+    D -->|資料庫錯誤| G[回滾整個交易]
+```
+
+開發先用隔離 PostgreSQL 測試定義併發重送、資料與 outbox 回滾，以及永久失敗回覆的回放。使用 `0001_consumer_request_inbox.sql` 加入 `(queue, request_id)` 主鍵。PostgreSQL 唯一鍵負責序列化相同請求。持久回覆、業務 handler 與既有 `business_event_outbox` 寫入共用一個交易。保留七天，清除每批最多 1000 筆，略過鎖定列。背景 relay 與清除排程仍需接到執行程序。
+
+執行 `pwsh -File rust/tests/run-postgres.ps1`。runner 以一次性密碼、loopback 埠啟動 PostgreSQL 16.11 測試容器。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
+
 ## 建置成本（先解決）
 
 節點是 1 vCPU ARM，Jenkins `containerCap=1`。Rust release 編譯在此環境可能 15–30 分鐘，會阻塞其他 repo 的部署。動工前先：

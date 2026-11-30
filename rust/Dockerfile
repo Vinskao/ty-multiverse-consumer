@@ -13,5 +13,6 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY rust/Cargo.toml rust/Cargo.lock ./
 COPY rust/src/ src/
 COPY rust/tests/ tests/
+COPY rust/migrations/ migrations/
 COPY tests/fixtures/ /workspace/tests/fixtures/
 RUN cargo test --release --locked

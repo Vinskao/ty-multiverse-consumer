@@ -100,7 +100,7 @@ impl Queue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum StoredReply {
     Completed(Value),
     Failed(String),

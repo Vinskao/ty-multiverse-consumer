@@ -7,6 +7,8 @@
 !rust/src/**
 !rust/tests/
 !rust/tests/**
+!rust/migrations/
+!rust/migrations/**
 !tests/
 !tests/fixtures/
 !tests/fixtures/**
