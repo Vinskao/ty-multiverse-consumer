@@ -240,3 +240,8 @@ GitHub Actions 的 Rust integration 工作在對應路徑變更時跑相同測�
 - Redis 已確認是 people 清單、名稱、單筆和 weapon 清單的快取。人物／武器寫入會清除資源與傷害快取。`people-get-all` 另用五分鐘 `SET NX` 作查詢去重，業務寫入的冪等性需獨立驗證。
 - Common 直接引用 `BusinessEvent`、`BusinessEventType`、`RateLimiterConfiguration`、`RetryConfiguration`、範例服務的 `@Retryable` 和 Logback 遮罩設定。Common 也提供 HTTP 例外轉譯，現有 `SharedErrorHandlingTest` 有覆蓋。未找到對 Common response／ErrorCode 的直接主程式引用，切換前要將既有例外回覆納入 HTTP 契約。
 - 寫入的現行行為需分開記錄。Reactive people handler 在 JSON 解析之後才進入會 ack／nack 的處理鏈。部分寫入先完成業務操作、清除快取和送回覆才 ack。批次 people 寫入和 outbox 事件有分開提交的情況。驗收要涵蓋解析失敗、提交後回覆失敗、清除快取失敗、重送與關機，確認新版的資料庫與訊息結果。
+
+### 業務事件預設關閉、people-update 照搬（2026-11-30 使用者決定）
+
+- 正式環境跑的是 `ReactivePeopleConsumer`／`ReactiveWeaponConsumer`（`RABBITMQ_LEGACY_ENABLED` 未設），寫入時**不產生任何業務事件**；正式 `business_event_outbox` 從 2026-08 起只有 1 筆測試事件。Rust 因此預設不寫事件：`postgres::set_business_events`，執行程序啟動時只在 `CONSUMER_BUSINESS_EVENTS_ENABLED=true` 才開。事件程式與測試保留（`tests/postgres.rs` 開啟狀態；`tests/events_disabled.rs` 驗證預設關閉時寫入與失敗都不留 outbox 列）。確認 `tymb-events` 的下游能處理後再開。
+- `people-update` 的 Java bug（版本檢查使「找不到就新增」永遠走不到，回 `Version does not match`）照搬，切換穩定後另外修，先寫重現測試。正式日誌 7 天內沒有這個錯誤，看起來是期間沒有更新操作，無法用正式資料確認。

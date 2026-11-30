@@ -165,6 +165,19 @@ impl Clock {
     }
 }
 
+static BUSINESS_EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Business events are off by default (2026-11-30): the Java listeners running in production
+/// (ReactivePeopleConsumer / ReactiveWeaponConsumer) write none, and nothing downstream has been
+/// checked against them. The runtime turns them on only with CONSUMER_BUSINESS_EVENTS_ENABLED=true.
+pub fn set_business_events(enabled: bool) {
+    BUSINESS_EVENTS.store(enabled, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn business_events_enabled() -> bool {
+    BUSINESS_EVENTS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// `tw.com.ty.common.event.BusinessEvent` written by `BusinessEventRecorder`:
 /// the outbox `payload` column holds the whole serialized envelope.
 pub struct BusinessEvent<'a> {
@@ -195,6 +208,9 @@ impl BusinessEvent<'_> {
         payload: serde_json::Value,
         error: serde_json::Value,
     ) -> Result<(), sqlx::Error> {
+        if !business_events_enabled() {
+            return Ok(());
+        }
         let event_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
             .fetch_one(&mut *connection)
             .await?;
