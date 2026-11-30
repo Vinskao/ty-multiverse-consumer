@@ -44,7 +44,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ty-multiverse-consumer
 spec:
-  replicas: 1
+  # 0 since the 2026-11-30 cutover: ty-multiverse-consumer-rs (k8s/deployment-rs.yaml) consumes the queues now.
+  # Java and Rust must never run together. Rollback: scale ty-multiverse-consumer-rs to 0, then set this back to 1.
+  replicas: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: ty-multiverse-consumer
