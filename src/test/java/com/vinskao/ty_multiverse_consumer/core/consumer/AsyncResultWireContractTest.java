@@ -18,7 +18,8 @@ class AsyncResultWireContractTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "people-get-names", "weapon-get-all", "people-get-all",
-            "people-get-by-name", "weapon-get-by-name"
+            "people-get-by-name", "weapon-get-by-name",
+            "people-batch-damage", "weapon-get-by-owner", "weapon-exists"
     })
     void requestAndReplyMatchProductionEnvelope(String queue) throws Exception {
         JsonNode fixture = mapper.readTree(

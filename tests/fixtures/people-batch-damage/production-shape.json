@@ -1,0 +1,25 @@
+{
+  "request": {
+    "requestId": "00000000-0000-4000-8000-000000000006",
+    "endpoint": "/tymb/people/batchDamageWithWeapon",
+    "method": "POST",
+    "payload": [
+      "migration-fixture-missing-person"
+    ],
+    "timestamp": 1795996800000,
+    "source": "producer"
+  },
+  "reply": {
+    "requestId": "00000000-0000-4000-8000-000000000006",
+    "status": "completed",
+    "data": {
+      "damageResults": {},
+      "notFoundNames": [
+        "migration-fixture-missing-person"
+      ]
+    },
+    "error": null,
+    "timestamp": "2026-11-30T00:00:00Z",
+    "source": "consumer"
+  }
+}

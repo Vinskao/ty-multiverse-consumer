@@ -9,6 +9,9 @@ fn requests_and_replies_match_java_fixtures() {
         include_str!("../../tests/fixtures/people-get-all/production-shape.json"),
         include_str!("../../tests/fixtures/people-get-by-name/production-shape.json"),
         include_str!("../../tests/fixtures/weapon-get-by-name/production-shape.json"),
+        include_str!("../../tests/fixtures/people-batch-damage/production-shape.json"),
+        include_str!("../../tests/fixtures/weapon-get-by-owner/production-shape.json"),
+        include_str!("../../tests/fixtures/weapon-exists/production-shape.json"),
     ] {
         let fixture: Value = serde_json::from_str(fixture).unwrap();
         let request: AsyncRequest = serde_json::from_value(fixture["request"].clone()).unwrap();

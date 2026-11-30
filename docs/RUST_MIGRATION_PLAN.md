@@ -62,18 +62,32 @@ flowchart LR
 flowchart TD
     A[收到業務佇列訊息] --> B{JSON 與 request ID 有效}
     B -->|否| C[拒絕且不重新入列]
-    B -->|是| D[交易提交或讀取已保存的回覆]
-    D --> E[等待 RabbitMQ 確認回覆]
+    B -->|是| K{唯讀佇列}
+    K -->|是| L[直接查詢]
+    K -->|否| D[交易提交或讀取已保存的回覆]
+    L --> E[等待 RabbitMQ 確認回覆]
+    D --> E
     E -->|確認成功| F[Ack]
-    D -->|基礎設施失敗| G{RabbitMQ 已重送}
+    D -->|基礎設施失敗| G{已用完三次重試}
+    L -->|基礎設施失敗| G
     E -->|基礎設施失敗| G
-    G -->|否| H[重新入列]
-    G -->|是| I[暫停接收並保留未確認訊息]
+    G -->|否| H[帶遞增計數延後發布]
+    G -->|是| I[發布至 dead-letter 並告警]
+    I -->|確認成功| F
+    I -->|發布失敗| J[保留原訊息並重試移交]
 ```
 
-開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，建立 `delivery::process` 執行入口。佇列名稱與 prefetch 依現行 Reactive Consumer 整理。資料庫 adapter 必須以同一交易提交業務更新、outbox 與保存的結果，重送時依佇列和 request ID 讀回結果。RabbitMQ adapter 需要驗證回覆實際路由與 publisher confirm，並在重複的基礎設施失敗時暫停，避免訊息在服務故障期間高速重送。關機或重新連線由 transport 保留未確認訊息，待 broker 自動重新入列。
+開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，建立 `delivery::process` 執行入口。九個查詢／計算佇列走 `execute_read`，七個寫入佇列走 `execute_or_replay`。永久業務錯誤回傳 `StoredReply::Failed`，並在回覆確認後 ack。資料庫 adapter 必須以同一交易提交寫入、outbox 與結果，重送時依佇列和 request ID 讀回結果。
+
+RabbitMQ adapter 必須由可信任的重試路徑保存計數，初次為 0，最多重試三次。重試發布確認後才 ack 原訊息。dead-letter 發布失敗時保留原訊息，依退避重試移交，避免再次執行業務處理。告警使用佇列、request ID 和次數等中繼資料。關機或重新連線由 broker 重新入列未確認訊息。
 
 以 `cargo test --manifest-path rust/Cargo.toml --locked --test delivery` 驗證 16 個業務佇列、ack 順序、確認失敗後重送、無效 JSON 與重複故障。測試使用替身驗證處理流程。本段的 PostgreSQL 交易、RabbitMQ settlement、退避、關機及 DLQ 尚待真實 adapter 與整合測試。
+
+### 正式 fixture 覆蓋
+
+- 另以正式唯讀請求和 Consumer 回覆日誌配對，補上 `people-batch-damage`、`weapon-get-by-owner`、`weapon-exists`。目前有八個佇列的正式格式 fixture。
+- 七個寫入佇列仍能從 Backend controller 找到發布路徑。現有 Consumer 日誌未提供可以重建的完整請求與回覆。保留這七個佇列的驗收要求。
+- `damage-calculation` 有一個訂閱者。未在工作區找到對 `sendDamageCalculationRequest` 的呼叫，且單筆傷害 HTTP 查詢回 200 時，Consumer 日誌未出現對應的 MQ 處理。仍需查 broker 歷史流量或外部發布者，再決定是否退役。
 
 ## 建置成本（先解決）
 

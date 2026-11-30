@@ -1,0 +1,18 @@
+{
+  "request": {
+    "requestId": "00000000-0000-4000-8000-000000000008",
+    "endpoint": "/fixture/weapon-exists",
+    "method": "GET",
+    "payload": "migration-fixture-missing-weapon",
+    "timestamp": 1795996800000,
+    "source": "producer"
+  },
+  "reply": {
+    "requestId": "00000000-0000-4000-8000-000000000008",
+    "status": "completed",
+    "data": false,
+    "error": null,
+    "timestamp": "2026-11-30T00:00:00Z",
+    "source": "consumer"
+  }
+}
