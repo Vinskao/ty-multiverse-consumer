@@ -1,5 +1,6 @@
 # Start with a base image that has Java (using Eclipse Temurin for JDK 21)
-FROM eclipse-temurin:21-jre
+# This base includes Ubuntu's patched apt and libapt-pkg7.0 for CVE-2026-109518.
+FROM eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
 
 # Set the working directory
 WORKDIR /app
