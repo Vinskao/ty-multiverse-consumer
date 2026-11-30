@@ -1,6 +1,6 @@
 # Consumer 改寫為 Rust：計畫（2026-11-30）
 
-狀態：計畫已核可，尚未動工。Java 版仍是正式版本。
+狀態：已建立 Java 回滾分支並開始契約驗證。正式服務仍使用 Java。
 
 ## 為什麼是 consumer
 
@@ -14,7 +14,8 @@ Consumer 的輸入輸出都是明確契約（17 個 RabbitMQ 佇列、`async-res
 
 ## 範圍（要完整對等）
 
-- **佇列（17 個，concurrency 2）**：`people-{get-all,get-by-name,get-names,insert,insert-multiple,update,delete-all,batch-damage}`、`weapon-{get-all,get-by-name,get-by-owner,exists,save,delete,delete-all}`、`async-result`。
+- **活躍業務佇列（16 個）**：`people-{get-all,get-by-name,get-names,insert,insert-multiple,update,delete-all,batch-damage}`、`damage-calculation`、`weapon-{get-all,get-by-name,get-by-owner,exists,save,delete,delete-all}`。各佇列的 prefetch 依現行 Reactive listener 設定。
+- **回覆佇列（1 個）**：Consumer 發布至 `async-result`，正式 subscriber 已透過 RabbitMQ channel 與 Pod IP 核對為 Gateway。
 - **回覆**：寫回 `async-result` 的 JSON（`requestId`、`status`、`data`），欄位名、null 處理、日期格式（`2026-11-02T07:22:07.603916`）、`version` 必須與 Java 一致。
 - **outbox**：`BusinessEventOutboxRepository` 的交易內寫入與發布（見 `RELEASE_NOTE_business_event_outbox.md`）。
 - **HTTP**：`/people/**`、`/weapons/**`、`/people-images/**`、actuator health（探針）。動工前先確認哪些 HTTP 端點仍有呼叫者，沒人用的不移植。
@@ -25,8 +26,9 @@ Consumer 的輸入輸出都是明確契約（17 個 RabbitMQ 佇列、`async-res
 
 ```mermaid
 flowchart LR
-    GW[Gateway] -->|publish request| MQ[(RabbitMQ)]
-    MQ -->|people-*/weapon-* queues| C{Consumer}
+    GW[Gateway] --> B[Backend]
+    B -->|publish request| MQ[(RabbitMQ)]
+    MQ -->|people、weapon、damage-calculation| C{Consumer}
     C -->|Java 現行| J[Spring WebFlux + R2DBC]
     C -->|Rust 新版| R[tokio + lapin + sqlx]
     J & R -->|同一交易| PG[(Postgres: people, weapon, outbox)]
@@ -37,6 +39,14 @@ flowchart LR
 建議 crate：`tokio`、`lapin`（AMQP）、`sqlx`（Postgres，編譯期檢查查詢）、`axum`（HTTP 與 health）、`serde`/`serde_json`、`chrono`、`redis`、`tracing`。
 
 ## 開發方法
+
+### 2026-11-30 基準與第一批契約
+
+- Java 基準已備份至遠端 `backup/java-consumer-554916b`。主分支現行 Java 部署路徑仍可作為行為基準。
+- 正式 broker 快照有 17 個活躍佇列，含 `damage-calculation` 和 `async-result`。另外四個 weapon 宣告佇列及 `people-delete` 讀取時沒有 consumer，切換前仍須確認拓撲與呼叫者。
+- 透過正常正式讀取操作呼叫 Gateway 的 people names 與 weapons，於 OKE 端以 request ID 配對 Java 日誌中的請求與回覆。只取欄位、JSON 型別和固定狀態，替換 request ID、時間和資料值後放入兩個 `production-shape.json`。這兩份能驗證 envelope。各佇列的業務資料及副作用還需要測試環境重放。錄製期間未從正式佇列領取或重送訊息。
+- `mvn -B test` 的 `AsyncResultWireContractTest` 與 `cargo test --manifest-path rust/Cargo.toml --locked` 的 `wire_contract` 共用 fixture。下一批需要涵蓋快取命中的 JSON 字串回覆、資料物件的欄位與日期、失敗回覆，以及寫入交易與發布確認。
+- `rust/Dockerfile` 以 cargo-chef 依 manifest、lockfile 和目標配置製作依賴層，在外部 Docker 以 `docker build --platform linux/arm64 --target contract-test -f rust/Dockerfile .` 驗證。這是契約測試映像。完整服務映像的冷／暖建置時間須在接入依賴後重新量測。
 
 1. **錄契約**：從正式 Java consumer 的日誌與 `async-result` 收集每個佇列的實際請求與回覆，去除個資後存成 fixture（`tests/fixtures/<queue>/*.json`）。這也是 Java 版目前缺的回歸測試。
 2. **契約測試先行（TDD）**：每個佇列一組測試：輸入訊息 → 預期 DB 變化、回覆 JSON、outbox 列。Java 與 Rust 跑同一組 fixture。
@@ -61,6 +71,7 @@ flowchart LR
 
 ## 待確認
 
-- consumer HTTP 端點的呼叫者（gateway 路由或其他服務）。
-- Redis 用途。
-- `ty-multiverse-common` 中 consumer 實際用到的類別清單。
+- HTTP：Gateway、Backend、Maya 和 OKE 清單初步搜尋未見指向 Consumer Service 的設定。三個 `/actuator/health` 探針已確認在 Deployment 使用。是否有叢集內部呼叫者仍需流量證據，尤其是 `/people-images/**`。
+- Redis 已確認是 people 清單、名稱、單筆和 weapon 清單的快取。人物／武器寫入會清除資源與傷害快取。`people-get-all` 另用五分鐘 `SET NX` 作查詢去重，業務寫入的冪等性需獨立驗證。
+- Common 直接引用 `BusinessEvent`、`BusinessEventType`、`RateLimiterConfiguration`、`RetryConfiguration`、範例服務的 `@Retryable` 和 Logback 遮罩設定。Common 也提供 HTTP 例外轉譯，現有 `SharedErrorHandlingTest` 有覆蓋。未找到對 Common response／ErrorCode 的直接主程式引用，切換前要將既有例外回覆納入 HTTP 契約。
+- 寫入的現行行為需分開記錄。Reactive people handler 在 JSON 解析之後才進入會 ack／nack 的處理鏈。部分寫入先完成業務操作、清除快取和送回覆才 ack。批次 people 寫入和 outbox 事件有分開提交的情況。驗收要涵蓋解析失敗、提交後回覆失敗、清除快取失敗、重送與關機，確認新版的資料庫與訊息結果。

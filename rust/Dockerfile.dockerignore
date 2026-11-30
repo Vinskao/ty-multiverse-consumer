@@ -1,0 +1,12 @@
+**
+!rust/
+!rust/Dockerfile
+!rust/Cargo.toml
+!rust/Cargo.lock
+!rust/src/
+!rust/src/**
+!rust/tests/
+!rust/tests/**
+!tests/
+!tests/fixtures/
+!tests/fixtures/**
