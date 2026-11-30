@@ -56,6 +56,25 @@ flowchart LR
 5. **切換**：正式環境先停 Java consumer、啟 Rust consumer（同佇列，避免兩邊同時消費寫入）；觀察一天回覆延遲、錯誤率、記憶體。Java 映像與 Deployment 保留可一鍵回滾。
 6. **下線 Java**：穩定一週後移除 Java 程式與 Jenkins 步驟。
 
+### Rust 投遞處理
+
+```mermaid
+flowchart TD
+    A[收到業務佇列訊息] --> B{JSON 與 request ID 有效}
+    B -->|否| C[拒絕且不重新入列]
+    B -->|是| D[交易提交或讀取已保存的回覆]
+    D --> E[等待 RabbitMQ 確認回覆]
+    E -->|確認成功| F[Ack]
+    D -->|基礎設施失敗| G{RabbitMQ 已重送}
+    E -->|基礎設施失敗| G
+    G -->|否| H[重新入列]
+    G -->|是| I[暫停接收並保留未確認訊息]
+```
+
+開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，建立 `delivery::process` 執行入口。佇列名稱與 prefetch 依現行 Reactive Consumer 整理。資料庫 adapter 必須以同一交易提交業務更新、outbox 與保存的結果，重送時依佇列和 request ID 讀回結果。RabbitMQ adapter 需要驗證回覆實際路由與 publisher confirm，並在重複的基礎設施失敗時暫停，避免訊息在服務故障期間高速重送。關機或重新連線由 transport 保留未確認訊息，待 broker 自動重新入列。
+
+以 `cargo test --manifest-path rust/Cargo.toml --locked --test delivery` 驗證 16 個業務佇列、ack 順序、確認失敗後重送、無效 JSON 與重複故障。測試使用替身驗證處理流程。本段的 PostgreSQL 交易、RabbitMQ settlement、退避、關機及 DLQ 尚待真實 adapter 與整合測試。
+
 ## 建置成本（先解決）
 
 節點是 1 vCPU ARM，Jenkins `containerCap=1`。Rust release 編譯在此環境可能 15–30 分鐘，會阻塞其他 repo 的部署。動工前先：
