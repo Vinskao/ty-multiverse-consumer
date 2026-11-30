@@ -16,16 +16,22 @@ class AsyncResultWireContractTest {
     private final ObjectMapper mapper = Jackson2ObjectMapperBuilder.json().build();
 
     @ParameterizedTest
-    @ValueSource(strings = {"people-get-names", "weapon-get-all"})
-    void completedReplyMatchesProductionEnvelope(String queue) throws Exception {
+    @ValueSource(strings = {
+            "people-get-names", "weapon-get-all", "people-get-all",
+            "people-get-by-name", "weapon-get-by-name"
+    })
+    void requestAndReplyMatchProductionEnvelope(String queue) throws Exception {
         JsonNode fixture = mapper.readTree(
                 Path.of("tests", "fixtures", queue, "production-shape.json").toFile());
         AsyncMessageDTO request = mapper.treeToValue(fixture.get("request"), AsyncMessageDTO.class);
         JsonNode serializedRequest = mapper.valueToTree(request);
         assertThat(serializedRequest).isEqualTo(fixture.get("request"));
         JsonNode reply = fixture.get("reply");
-        AsyncResultMessage result = AsyncResultMessage.completed(
-                request.getRequestId(), reply.get("data"));
+        AsyncResultMessage result = switch (reply.get("status").asText()) {
+            case "completed" -> AsyncResultMessage.completed(request.getRequestId(), reply.get("data"));
+            case "failed" -> AsyncResultMessage.failed(request.getRequestId(), reply.get("error").asText());
+            default -> throw new IllegalArgumentException("Unexpected fixture status");
+        };
         result.setTimestamp(reply.get("timestamp").asText());
 
         JsonNode serialized = mapper.valueToTree(result);

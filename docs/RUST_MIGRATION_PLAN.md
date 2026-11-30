@@ -45,8 +45,9 @@ flowchart LR
 - Java 基準已備份至遠端 `backup/java-consumer-554916b`。主分支現行 Java 部署路徑仍可作為行為基準。
 - 正式 broker 快照有 17 個活躍佇列，含 `damage-calculation` 和 `async-result`。另外四個 weapon 宣告佇列及 `people-delete` 讀取時沒有 consumer，切換前仍須確認拓撲與呼叫者。
 - 透過正常正式讀取操作呼叫 Gateway 的 people names 與 weapons，於 OKE 端以 request ID 配對 Java 日誌中的請求與回覆。只取欄位、JSON 型別和固定狀態，替換 request ID、時間和資料值後放入兩個 `production-shape.json`。這兩份能驗證 envelope。各佇列的業務資料及副作用還需要測試環境重放。錄製期間未從正式佇列領取或重送訊息。
+- 同法補上 `people-get-all` 的成功回覆，以及 `people-get-by-name`、`weapon-get-by-name` 的找不到資料回覆。後兩個正式請求的 MQ payload 是 JSON 字串欄位，回覆為 `failed`、`data: null`、字串 `error`。測試使用合成錯誤文字，Gateway 當時將這兩個找不到資料的回覆轉成 HTTP 500。
 - `mvn -B test` 的 `AsyncResultWireContractTest` 與 `cargo test --manifest-path rust/Cargo.toml --locked` 的 `wire_contract` 共用 fixture。下一批需要涵蓋快取命中的 JSON 字串回覆、資料物件的欄位與日期、失敗回覆，以及寫入交易與發布確認。
-- `rust/Dockerfile` 以 cargo-chef 依 manifest、lockfile 和目標配置製作依賴層，在外部 Docker 以 `docker build --platform linux/arm64 --target contract-test -f rust/Dockerfile .` 驗證。這是契約測試映像。完整服務映像的冷／暖建置時間須在接入依賴後重新量測。
+- `rust/Dockerfile` 使用已固定 digest 的預建 cargo-chef 映像，依 manifest、lockfile 和目標配置製作依賴層，在外部 Docker 以 `docker build --platform linux/arm64 --target contract-test -f rust/Dockerfile .` 驗證。這是契約測試映像。完整服務映像的冷／暖建置時間須在接入依賴後重新量測。
 
 1. **錄契約**：從正式 Java consumer 的日誌與 `async-result` 收集每個佇列的實際請求與回覆，去除個資後存成 fixture（`tests/fixtures/<queue>/*.json`）。這也是 Java 版目前缺的回歸測試。
 2. **契約測試先行（TDD）**：每個佇列一組測試：輸入訊息 → 預期 DB 變化、回覆 JSON、outbox 列。Java 與 Rust 跑同一組 fixture。

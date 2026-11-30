@@ -1,5 +1,4 @@
-FROM rust:1.85-bookworm AS chef
-RUN cargo install cargo-chef --version 0.1.71 --locked
+FROM lukemathwalker/cargo-chef:0.1.71-rust-1.88.0-slim-bookworm@sha256:18c601ef6fc3e0d4277984c3c0c6a1b9542f9a9d3ee8177a29a4922843150285 AS chef
 WORKDIR /workspace/rust
 
 FROM chef AS planner
