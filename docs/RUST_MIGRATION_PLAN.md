@@ -1,6 +1,6 @@
 # Consumer 改寫為 Rust：計畫（2026-11-30）
 
-狀態：Rust 執行程序與 ARM64 映像已完成並通過本機端對端測試，尚未部署。正式服務仍使用 Java。
+狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 取代 Java 處理 16 個業務佇列，Java replicas 為 0、程式移到分支 `java-legacy`，Jenkins 已停建 Java。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
 
 ## 為什麼是 consumer
 
@@ -287,7 +287,7 @@ curl http://localhost:18081/actuator/health/readiness
 
 #### 映像
 
-`docker buildx build --platform linux/arm64 --target runtime -f Dockerfile .`：cargo-chef 依賴層 → `cargo build --release --bin ty-multiverse-consumer` → `gcr.io/distroless/cc-debian12:nonroot`（固定 digest，uid 65532，沒有 shell），映像內只有 binary。2026-11-30 本機 buildx（QEMU）建出 linux/arm64 映像 14 MB，在 arm64 模擬下啟動，缺少設定時以 exit 2 結束。尚未接上 Jenkins 和 k8s 清單，切換前還要改 Deployment：image、移除 `JAVA_OPTS`、調低記憶體 request/limit、`readOnlyRootFilesystem: true`。
+`docker buildx build --platform linux/arm64 --target runtime -f Dockerfile .`：cargo-chef 依賴層 → `cargo build --release --bin ty-multiverse-consumer` → `gcr.io/distroless/cc-debian12:nonroot`（固定 digest，uid 65532，沒有 shell），映像內只有 binary。2026-11-30 本機 buildx（QEMU）建出 linux/arm64 映像 14 MB，在 arm64 模擬下啟動，缺少設定時以 exit 2 結束。（當時尚未接上 Jenkins 和 k8s 清單；現已改由 GitHub Actions 建映像、`k8s/deployment-rs.yaml` 部署）切換前要改 Deployment：image、移除 `JAVA_OPTS`、調低記憶體 request/limit、`readOnlyRootFilesystem: true`。
 
 ## 建置成本（先解決）
 
