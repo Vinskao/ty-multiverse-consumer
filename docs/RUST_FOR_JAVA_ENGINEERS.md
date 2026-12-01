@@ -7,7 +7,7 @@
 ```mermaid
 flowchart TD
   M["main.rs 讀設定、建執行緒池"] --> R["runtime::run 啟動全部工作"]
-  R --> C["consume × 16 每個佇列一個訂閱"]
+  R --> C["consume × 15 每個佇列一個訂閱"]
   R --> H["health_loop 每 5 秒探測 DB 與 broker"]
   R --> P["prune_loop 清舊去重紀錄"]
   R --> O["relay_loop 事件 outbox 轉發"]
@@ -31,7 +31,7 @@ flowchart TD
 | `@SpringBootApplication` main | `fn main()` 建 tokio 執行緒池（2 條）並跑 `runtime::run` | `src/main.rs` |
 | `@RabbitListener` | `consume()` 每個佇列一個 async 迴圈 | `src/runtime.rs` |
 | `RabbitMQConfig` 宣告佇列 | `topology::declare`，參數與 Spring 逐一相同（否則 broker 回 PRECONDITION_FAILED） | `src/topology.rs` |
-| 佇列名稱常數／enum | `enum Queue`（16 個值，`name()` 給字串） | `src/delivery.rs` |
+| 佇列名稱常數／enum | `enum Queue`（15 個值，`name()` 給字串） | `src/delivery.rs` |
 | DTO / `@JsonProperty` | `struct AsyncRequest` + `#[derive(Deserialize)]`，`rename_all = "camelCase"` | `src/lib.rs` |
 | `Optional<T>` | `Option<T>`（`Some`／`None`） | 到處 |
 | 例外 `try/catch` | `Result<T, E>` 加 `?` 往上傳；沒有 unchecked exception | 到處 |

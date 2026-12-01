@@ -47,10 +47,9 @@ spec:
                     sh '''
                         set -eu
                         commit="$(cat deploy-commit)"
-                        java_replicas="$(kubectl get deployment ty-multiverse-consumer -o jsonpath='{.spec.replicas}')"
                         rust_replicas="$(kubectl get deployment ty-multiverse-consumer-rs -o jsonpath='{.spec.replicas}')"
-                        if [ "$java_replicas" != "0" ] || [ "$rust_replicas" != "1" ]; then
-                            echo "Consumer replicas indicate a rollback or maintenance; stopping deployment."
+                        if [ "$rust_replicas" != "1" ]; then
+                            echo "The Rust consumer is scaled away from 1 (maintenance); stopping deployment."
                             exit 1
                         fi
                         kubectl set image deployment/ty-multiverse-consumer-rs "ty-multiverse-consumer-rs=ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-$(printf '%s' "$commit" | cut -c1-12)"

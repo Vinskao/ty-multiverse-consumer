@@ -2,7 +2,7 @@
 
 ![Rust](https://img.shields.io/badge/Rust-1.88-DEA584.svg) ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-lapin-FF6600.svg) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-SQLx-336791.svg)
 
-RabbitMQ 業務請求的 consumer：從 16 個佇列讀請求、寫 PostgreSQL，再把結果回覆到 `async-result`。2026-11-30 起由 Rust 版取代 Java 版處理正式流量。
+RabbitMQ 業務請求的 consumer：從 15 個佇列讀請求、寫 PostgreSQL，再把結果回覆到 `async-result`。2026-11-30 起由 Rust 版取代 Java 版處理正式流量。
 
 **`main` 只放 Rust，也是部署來源。** 舊的 Java（Spring WebFlux）版本保留在分支 [`java-legacy`](https://github.com/Vinskao/ty-multiverse-consumer/tree/java-legacy)，只在回滾時使用。
 

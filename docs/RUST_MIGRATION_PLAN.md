@@ -2,7 +2,7 @@
 
 Java 工程師讀程式請先看 [RUST_FOR_JAVA_ENGINEERS.md](RUST_FOR_JAVA_ENGINEERS.md)。
 
-狀態：**已上線（2026-12-01）**。Rust consumer 處理 16 個業務佇列，Java replicas 為 0、程式移到分支 `java-legacy`。Jenkins #89 已部署 `sha-50330836d1a1`，rollout 成功。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
+狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 處理 15 個業務佇列（`damage-calculation` 2026-12-01 起不再訂閱）。**Java 已下線（2026-12-01）**：叢集上的 Java Deployment 與 Service 已刪除，程式只留在分支 `java-legacy`。Jenkins 只部署 Rust 映像。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
 
 ## 為什麼是 consumer
 
@@ -369,17 +369,29 @@ flowchart TD
 
 ### 回滾
 
-```bash
-ssh oke-node 'kubectl scale deploy ty-multiverse-consumer-rs --replicas=0'
-# 把 k8s/deployment.yaml 的 Java replicas 改回 1 並推送（或手動：）
-ssh oke-node 'kubectl scale deploy ty-multiverse-consumer --replicas=1'
-```
+Java 已下線（2026-12-01 刪除叢集上的 Deployment 與 Service）。**Rust 出問題時優先修 Rust**：映像由 `sha-<commit>` 標記，`kubectl set image` 指回上一個正常的 commit 即可；GitHub Actions 為每個 main commit 都建了映像。
 
-**切換期間不要推送會讓 Jenkins 重新部署 Java 的 commit 而不先改 `replicas`**：目前 `k8s/deployment.yaml` 的 Java replicas 是 0，推送是安全的；若回滾，記得同時改回 1。穩定一週後才移除 Java 程式與 Jenkins 步驟（需使用者同意）。
-
-**Jenkins 已停建 Java（2026-12-01）**：`Jenkinsfile` 的 `JAVA_CONSUMER_BUILD` 預設 `'false'`，六個階段都有 `when` 條件，推送後 Jenkins 只會很快跳過，不再編譯或部署。回滾 Java 時改成 `'true'`、`k8s/deployment.yaml` 的 replicas 改 1，並先把 Rust 縮到 0。
-
+只有在 Rust 完全無法使用時才考慮回到 Java：從分支 `java-legacy` 重建映像與 Deployment（含 Jenkinsfile、`k8s/deployment.yaml`），先把 Rust 縮到 0，且**兩者不可同時消費**（去重不共用、Java 讀取會回快取舊資料）。這條路要重新建置，不是一鍵回滾。
 
 ## 2026-12-01：main 只留 Rust
 
 Java 程式與 Jenkins 流程移到分支 `java-legacy`；`main` 的 Rust crate 從 `rust/` 搬到 repo 根目錄（`Cargo.toml`、`src/`、`tests/`、`Dockerfile`），`k8s/deployment-rs.yaml` 改名 `k8s/deployment.yaml`（replicas 1，與正式一致），`Jenkinsfile` 只留空流程。**回滾 Java**：先把 Rust 縮到 0，從 `java-legacy` 取得 Java 的 `k8s/deployment.yaml`（replicas 改 1）與 Jenkinsfile 重新建置；Docker Hub 上 `papakao/ty-multiverse-consumer` 既有映像也可直接使用。`include_str!` 與 Dockerfile 路徑已隨搬移調整。
+
+## 2026-12-01：Java 下線與待辦清理
+
+使用者確認 Java 下線，並要求把其他已知問題一併處理。結果：
+
+| 項目 | 結果 |
+|---|---|
+| Java Deployment／Service | 已從叢集刪除（兩者當時 replicas 0、沒有任何呼叫者引用 Service 名稱）。程式留在分支 `java-legacy`。Jenkinsfile 移除對 Java replicas 的檢查，只確認 Rust replicas 為 1。 |
+| `people-update` Java bug | **已修**。找不到人時改為新增（version 0）；`version` 為 NULL 的列視為 0，更新後為 1（SQL 用 `IS NOT DISTINCT FROM`）。測試：`tests/postgres/writes.rs::people_update_merges_non_null_fields_and_records_the_diff`。 |
+| `damage-calculation` | **已移除訂閱**（`Queue` 由 16 個變 15 個）。`sendDamageCalculationRequest` 在 Backend 沒有任何呼叫者。佇列仍由 `topology.rs` 宣告，維持 broker 既有形狀。 |
+| Rust 記憶體 | 以 kubelet cadvisor 量到工作集約 9.3 MiB、歷史最高約 11 MiB（Java 約 401 MiB）。limit 128 Mi 綽綽有餘。 |
+| Pod 時區 | 不再有意義：Java 已下線，`createdAt`／`updatedAt` 一律由 Rust 以 UTC 產生。 |
+| HTTP 呼叫者（`/people-images/**` 等） | 搜尋 Backend、Gateway、Common、Frontend、Maya 與 OKE 清單，沒有任何引用 `ty-multiverse-consumer` 這個 Service 名稱；Service 已刪除。 |
+| Redis 快取與 `people-get-all` 五分鐘去重 | **決定不移植**。Rust 每次直接查 DB，記憶體與延遲都有餘裕；去重由 `consumer_request_inbox` 負責。 |
+| Java 的「獲取角色列表失敗: ...」錯誤包裝文字 | **決定不移植**。目前沒有下游解析該文字。 |
+| 業務事件 | 維持預設關閉。要開須先確認 `tymb-events` 的下游；工作區內只有 Backend／Common 宣告該 stream，沒有程式消費它。 |
+| 正式 `people` 欄位預設值 | **未查**：需要進正式 Postgres 查 `information_schema`，執行權限被擋下，等使用者決定。 |
+| `people-delete` 與四個 weapon 佇列沒有 consumer | 這些佇列在 Backend 只有 `sendPeopleDeleteAllRequest` 與 `sendWeaponExistsRequest` 有呼叫者（已涵蓋）；其餘沒有發布者，不需要訂閱。 |
+| 寫入佇列正式驗證 | 仍待第一筆真實寫入：看日誌與 `consumer_request_inbox`。不要為了驗證而寫測試資料。 |

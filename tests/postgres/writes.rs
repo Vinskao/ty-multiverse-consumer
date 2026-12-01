@@ -251,25 +251,33 @@ async fn people_update_merges_non_null_fields_and_records_the_diff() {
     );
     assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE race = 'orc'").await, 0);
 
-    // The "upsert" branch sets version 0 and calls save(), which Spring Data runs as a versioned
-    // UPDATE of a missing row, so it always fails. Rows with a NULL version fail the same way
-    // (WHERE version = 0 never matches NULL). Both are Java bugs reproduced as-is.
-    for (request_id, name) in [("update-missing", "Nobody"), ("update-null-version", "Legacy")] {
-        assert_eq!(
-            send(&pool, Queue::PeopleUpdate, request_id, json!({"name": name, "race": "orc"})).await,
-            StoredReply::Failed(format!("Failed to update table [people]; Version does not match for row with Id [{name}]"))
-        );
-    }
+    // The Java "upsert" branch could never work: it ran a versioned UPDATE of a missing row, and a row with a NULL
+    // version never matched `WHERE version = 0`. Both now do what the code meant: a missing person is inserted
+    // (version 0), and a NULL version is treated as 0 and becomes 1.
+    let StoredReply::Completed(created) =
+        send(&pool, Queue::PeopleUpdate, "update-missing", json!({"name": "Nobody", "race": "orc"})).await
+    else {
+        panic!("updating a missing person must create it");
+    };
+    assert_eq!(created["name"], "Nobody");
+    assert_eq!(created["race"], "orc");
+    assert_eq!(created["version"], 0);
+    let StoredReply::Completed(legacy) =
+        send(&pool, Queue::PeopleUpdate, "update-null-version", json!({"name": "Legacy", "race": "orc"})).await
+    else {
+        panic!("a NULL version must be updatable");
+    };
+    assert_eq!(legacy["version"], 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE name = 'Legacy' AND race = 'orc' AND version = 1").await, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE name = 'Nobody' AND race = 'orc' AND version = 0").await, 1);
     assert_eq!(
         send(&pool, Queue::PeopleUpdate, "update-no-name", json!({"race": "orc"})).await,
         StoredReply::Failed("Character name is required for update".into())
     );
-    assert_eq!(count(&pool, "SELECT count(*) FROM people").await, 2);
-    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE race = 'orc'").await, 0);
+    assert_eq!(count(&pool, "SELECT count(*) FROM people").await, 3);
+    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE race = 'orc'").await, 2);
     let all = events(&pool).await;
     assert_eq!(all.len(), 4);
-    assert_eq!(failed_event(&all[1], "people.update.failed", "people", "update-missing").0, "OptimisticLockingFailureException");
-    assert_eq!(failed_event(&all[2], "people.update.failed", "people", "update-null-version").0, "OptimisticLockingFailureException");
     assert_eq!(
         failed_event(&all[3], "people.update.failed", "people", "update-no-name"),
         ("RuntimeException".into(), "Character name is required for update".into())

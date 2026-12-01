@@ -27,6 +27,8 @@ pub const JAVA_QUEUES: [(&str, &str); 21] = [
     ("people-get-names", "people.get.names"),
     ("people-delete", "people.delete"),
     ("people-delete-all", "people.delete.all"),
+    // damage-calculation stays declared so the broker keeps the shape Java created, but nothing publishes to it and
+    // nothing subscribes (the Rust consumer dropped it 2026-12-01: sendDamageCalculationRequest has no caller).
     ("damage-calculation", "people.damage.calculation"),
     ("people-batch-damage", "people.batch.damage"),
     ("async-result", "async.result"),

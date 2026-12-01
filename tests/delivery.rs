@@ -262,7 +262,6 @@ fn every_read_queue_bypasses_the_durable_store_even_on_retry() {
             "people-get-by-name",
             "people-get-names",
             "people-batch-damage",
-            "damage-calculation",
             "weapon-get-all",
             "weapon-get-by-name",
             "weapon-get-by-owner",
@@ -273,7 +272,7 @@ fn every_read_queue_bypasses_the_durable_store_even_on_retry() {
         assert_eq!(process(&mut processor, queue, REQUEST, 1), Disposition::Ack);
     }
     assert!(processor.saved.is_empty());
-    assert_eq!(processor.calls, ["read", "publish", "confirmed"].repeat(9));
+    assert_eq!(processor.calls, ["read", "publish", "confirmed"].repeat(8));
 }
 
 #[test]
@@ -287,7 +286,6 @@ fn the_queue_catalog_covers_requests_and_excludes_gateway_replies() {
         "people-update",
         "people-delete-all",
         "people-batch-damage",
-        "damage-calculation",
         "weapon-get-all",
         "weapon-get-by-name",
         "weapon-get-by-owner",
@@ -297,7 +295,6 @@ fn the_queue_catalog_covers_requests_and_excludes_gateway_replies() {
         "weapon-delete-all",
     ];
     assert_eq!(Queue::ALL.map(Queue::name), expected);
-    assert_eq!(Queue::DamageCalculation.prefetch(), 5);
     assert_eq!(Queue::WeaponDelete.prefetch(), 1);
     assert_eq!(Queue::PeopleGetNames.prefetch(), 2);
 }

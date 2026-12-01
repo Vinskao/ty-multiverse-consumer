@@ -221,7 +221,7 @@ async fn people_insert(db: &mut PgConnection, payload: Option<&Value>, context: 
         }
         Some(version) => {
             person.insert("version".into(), json!(version.wrapping_add(1)));
-            update_person(db, &person, version).await?;
+            update_person(db, &person, Some(version)).await?;
         }
     }
     let person = Value::Object(person);
@@ -241,10 +241,14 @@ async fn people_update(db: &mut PgConnection, payload: Option<&Value>, context: 
     normalize_timestamps(db, &mut update, PEOPLE).await?;
     let sql = format!("SELECT {PEOPLE_JSON} FROM people WHERE name = $1");
     let before = sqlx::query_scalar::<_, Json<Value>>(&sql).bind(&name).fetch_optional(&mut *db).await?;
-    // Missing row: Java's "upsert" branch sets version 0 and save() runs a versioned UPDATE
-    // that matches nothing, so it always fails. Reproduced as-is.
+    // A missing person is created, which is what Java's "upsert" branch meant to do: it set version 0 and ran a
+    // versioned UPDATE of a row that does not exist, so it always failed. Fixed 2026-12-01 (see RUST_MIGRATION_PLAN.md).
     let Some(Json(Value::Object(before))) = before else {
-        return Err(optimistic_lock(&name));
+        update.insert("version".into(), json!(0));
+        insert_person(db, &update).await?;
+        let created = Value::Object(update);
+        context.succeeded(db, Some(&name), json!({"after": created})).await?;
+        return Ok(created);
     };
     let mut after = before.clone();
     for (json, _, _) in PEOPLE.iter().filter(|(json, _, _)| people_mergeable(json)) {
@@ -253,10 +257,10 @@ async fn people_update(db: &mut PgConnection, payload: Option<&Value>, context: 
         }
     }
     after.insert("updatedAt".into(), json!(Clock::now(db).await?.local));
-    // A NULL version becomes 0, and `WHERE version = 0` then fails against NULL (Java bug, kept).
-    let version = after.get("version").and_then(Value::as_i64).unwrap_or(0);
-    after.insert("version".into(), json!(version.wrapping_add(1)));
-    update_person(db, &after, version).await?;
+    // A NULL version counts as 0 and the update matches the NULL row (Java's `WHERE version = 0` never matched it).
+    let previous = after.get("version").and_then(Value::as_i64);
+    after.insert("version".into(), json!(previous.unwrap_or(0).wrapping_add(1)));
+    update_person(db, &after, previous).await?;
     let payload = diff(&before, &after);
     context.succeeded(db, Some(&name), payload).await?;
     Ok(Value::Object(after))
@@ -414,9 +418,9 @@ async fn insert_person(db: &mut PgConnection, person: &Map<String, Value>) -> Re
     Ok(())
 }
 
-/// Spring Data versioned update: every column (nulls included), `version` already
-/// incremented in `person`, matched on the previous version.
-async fn update_person(db: &mut PgConnection, person: &Map<String, Value>, previous_version: i64) -> Result<(), Error> {
+/// Versioned update: every column (nulls included), `version` already incremented in `person`, matched on the
+/// previous version (`None` matches a NULL version).
+async fn update_person(db: &mut PgConnection, person: &Map<String, Value>, previous_version: Option<i64>) -> Result<(), Error> {
     let columns: Vec<&Field> = persisted(PEOPLE).filter(|(json, _, _)| *json != "name").collect();
     let assignments: Vec<String> = columns
         .iter()
@@ -424,7 +428,7 @@ async fn update_person(db: &mut PgConnection, person: &Map<String, Value>, previ
         .map(|(index, (_, column, kind))| format!("{column} = {}", placeholder(index + 1, *kind)))
         .collect();
     let sql = format!(
-        "UPDATE people SET {} WHERE name = ${} AND version = ${}",
+        "UPDATE people SET {} WHERE name = ${} AND version IS NOT DISTINCT FROM ${}",
         assignments.join(", "),
         columns.len() + 1,
         columns.len() + 2

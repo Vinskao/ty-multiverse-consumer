@@ -7,7 +7,7 @@
 ## 分支
 
 - `main`：**只有 Rust**，是部署來源。不要把 Java 程式放回 `main`。
-- `java-legacy`：切換前的 Java 版本（含 Jenkinsfile、pom.xml），只用於回滾。回滾步驟見 `docs/RUST_MIGRATION_PLAN.md`。
+- `java-legacy`：Java 版本（含 Jenkinsfile、pom.xml）的歷史保存。Java 已於 2026-12-01 下線，叢集上的 Deployment 與 Service 已刪除；不要把它部署回來，Rust 出問題優先 `kubectl set image` 到上一個正常的 `sha-<commit>`。
 
 ## 專案
 

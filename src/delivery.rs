@@ -15,7 +15,6 @@ pub enum Queue {
     PeopleUpdate,
     PeopleDeleteAll,
     PeopleBatchDamage,
-    DamageCalculation,
     WeaponGetAll,
     WeaponGetByName,
     WeaponGetByOwner,
@@ -26,7 +25,7 @@ pub enum Queue {
 }
 
 impl Queue {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 15] = [
         Self::PeopleGetAll,
         Self::PeopleGetByName,
         Self::PeopleGetNames,
@@ -35,7 +34,6 @@ impl Queue {
         Self::PeopleUpdate,
         Self::PeopleDeleteAll,
         Self::PeopleBatchDamage,
-        Self::DamageCalculation,
         Self::WeaponGetAll,
         Self::WeaponGetByName,
         Self::WeaponGetByOwner,
@@ -55,7 +53,6 @@ impl Queue {
             Self::PeopleUpdate => "people-update",
             Self::PeopleDeleteAll => "people-delete-all",
             Self::PeopleBatchDamage => "people-batch-damage",
-            Self::DamageCalculation => "damage-calculation",
             Self::WeaponGetAll => "weapon-get-all",
             Self::WeaponGetByName => "weapon-get-by-name",
             Self::WeaponGetByOwner => "weapon-get-by-owner",
@@ -68,7 +65,6 @@ impl Queue {
 
     pub fn prefetch(self) -> u16 {
         match self {
-            Self::DamageCalculation => 5,
             Self::PeopleInsertMultiple
             | Self::PeopleDeleteAll
             | Self::WeaponSave
@@ -84,7 +80,6 @@ impl Queue {
             | Self::PeopleGetByName
             | Self::PeopleGetNames
             | Self::PeopleBatchDamage
-            | Self::DamageCalculation
             | Self::WeaponGetAll
             | Self::WeaponGetByName
             | Self::WeaponGetByOwner
