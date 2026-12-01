@@ -2,7 +2,7 @@
 
 Java 工程師讀程式請先看 [RUST_FOR_JAVA_ENGINEERS.md](RUST_FOR_JAVA_ENGINEERS.md)。
 
-狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 取代 Java 處理 16 個業務佇列，Java replicas 為 0、程式移到分支 `java-legacy`，Jenkins 已停建 Java。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
+狀態：**已上線（2026-12-01）**。Rust consumer 處理 16 個業務佇列，Java replicas 為 0、程式移到分支 `java-legacy`。Jenkins #89 已部署 `sha-50330836d1a1`，rollout 成功。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
 
 ## 為什麼是 consumer
 
@@ -339,6 +339,8 @@ curl http://localhost:18081/actuator/health/readiness
 - `people-update` 的 Java bug（版本檢查使「找不到就新增」永遠走不到，回 `Version does not match`）照搬，切換穩定後另外修，先寫重現測試。正式日誌 7 天內沒有這個錯誤，看起來是期間沒有更新操作，無法用正式資料確認。
 
 ## 正式切換紀錄（2026-11-30 23:44 台北）
+
+2026-12-01：GitHub Actions 映像及整合測試成功後，Jenkins #89 更新至 `sha-50330836d1a1`，Rust 1/1、Java 0/0，rollout 成功。首次測試的 #88 因 kubectl 容器無工作區寫入權限而取消，已在後續提交修正。
 
 Rust consumer（`ty-multiverse-consumer-rs`，映像 `ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-c65c57593817`）已取代 Java consumer 處理 16 個業務佇列。
 
