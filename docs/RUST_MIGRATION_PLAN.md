@@ -352,3 +352,5 @@ ssh oke-node 'kubectl scale deploy ty-multiverse-consumer --replicas=1'
 ```
 
 **切換期間不要推送會讓 Jenkins 重新部署 Java 的 commit 而不先改 `replicas`**：目前 `k8s/deployment.yaml` 的 Java replicas 是 0，推送是安全的；若回滾，記得同時改回 1。穩定一週後才移除 Java 程式與 Jenkins 步驟（需使用者同意）。
+
+**Jenkins 已停建 Java（2026-12-01）**：`Jenkinsfile` 的 `JAVA_CONSUMER_BUILD` 預設 `'false'`，六個階段都有 `when` 條件，推送後 Jenkins 只會很快跳過，不再編譯或部署。回滾 Java 時改成 `'true'`、`k8s/deployment.yaml` 的 replicas 改 1，並先把 Rust 縮到 0。

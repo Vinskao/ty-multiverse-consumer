@@ -91,6 +91,9 @@ pipeline {
         disableConcurrentBuilds()
     }
     environment {
+        // Rust consumer (rust/, built by GitHub Actions) replaced the Java one on 2026-11-30.
+        // Set to 'true' only to build and deploy the Java rollback image; see docs/RUST_MIGRATION_PLAN.md.
+        JAVA_CONSUMER_BUILD = 'false'
         DOCKER_IMAGE = 'papakao/ty-multiverse-consumer'
         DOCKER_TAG = "${BUILD_NUMBER}"
         SERVER_PORT = "8081"
@@ -99,6 +102,7 @@ pipeline {
     }
     stages {
         stage('Clone and Setup') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 script {
                     container('maven') {
@@ -195,6 +199,7 @@ EOL
         }
 
         stage('Build') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 container('maven') {
                     script {
@@ -227,6 +232,7 @@ EOF
         }
 
         stage('Test') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 container('maven') {
                     script {
@@ -259,6 +265,7 @@ EOF
         }
 
         stage('Build Docker Image with BuildKit') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 container('docker') {
                     script {
@@ -341,6 +348,7 @@ EOF
         }
 
         stage('Debug Environment') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 container('kubectl') {
                     script {
@@ -352,6 +360,7 @@ EOF
         }
 
         stage('Deploy to Kubernetes') {
+            when { expression { env.JAVA_CONSUMER_BUILD == 'true' } }
             steps {
                 container('kubectl') {
                     withCredentials([
