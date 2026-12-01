@@ -1,279 +1,81 @@
-apiVersion: v1
-kind: Secret
-metadata:
-  name: ty-multiverse-consumer-secrets
-type: Opaque
-stringData:
-  SPRING_DATASOURCE_URL: "${SPRING_DATASOURCE_URL}"
-  SPRING_DATASOURCE_USERNAME: "${SPRING_DATASOURCE_USERNAME}"
-  SPRING_DATASOURCE_PASSWORD: "${SPRING_DATASOURCE_PASSWORD}"
-  SPRING_DATASOURCE_HOST: "${SPRING_DATASOURCE_HOST}"
-  SPRING_DATASOURCE_PORT: "${SPRING_DATASOURCE_PORT}"
-  SPRING_DATASOURCE_DBNAME: "${SPRING_DATASOURCE_DBNAME}"
-  REDIS_HOST: "${REDIS_HOST}"
-  REDIS_CUSTOM_PORT: "${REDIS_CUSTOM_PORT}"
-  REDIS_PASSWORD: "${REDIS_PASSWORD}"
-  REDIS_QUEUE_TYMB: "${REDIS_QUEUE_TYMB}"
-  KEYCLOAK_AUTH_SERVER_URL: "${KEYCLOAK_AUTH_SERVER_URL}"
-  PUBLIC_REALM: "${PUBLIC_REALM}"
-  PUBLIC_CLIENT_ID: "${PUBLIC_CLIENT_ID}"
-  KEYCLOAK_CREDENTIALS_SECRET: "${KEYCLOAK_CREDENTIALS_SECRET}"
-  PUBLIC_TYMB_URL: "${PUBLIC_TYMB_URL}"
-  PUBLIC_FRONTEND_URL: "${PUBLIC_FRONTEND_URL}"
----
-
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: ty-multiverse-consumer-config
-data:
-  SPRING_PROFILES_ACTIVE: "platform" 
-  SERVER_PORT: "8081"
-  LOGGING_LEVEL: "INFO"
-  LOGGING_LEVEL_SPRINGFRAMEWORK: "INFO"
-  PROJECT_ENV: "platform"
-  # 內部 k8s postgres 不支援 SSL，關閉 R2DBC SSL（非敏感設定，可進 git）
-  SPRING_DATASOURCE_SSLMODE: "disable"
-
----
-
+# Rust consumer (ty-multiverse-consumer-rs), the only consumer since 2026-11-30. Applied by hand; the image tag is set with
+# `kubectl set image` to the sha-<commit> tag built by .github/workflows/rust-image.yml. The Java consumer lives on branch java-legacy.
+# replicas 1 matches production: applying this file must not take the queues offline.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ty-multiverse-consumer
+  name: ty-multiverse-consumer-rs
   labels:
-    app.kubernetes.io/name: ty-multiverse-consumer
+    app.kubernetes.io/name: ty-multiverse-consumer-rs
 spec:
-  # 0 since the 2026-11-30 cutover: ty-multiverse-consumer-rs (k8s/deployment-rs.yaml) consumes the queues now.
-  # Java and Rust must never run together. Rollback: scale ty-multiverse-consumer-rs to 0, then set this back to 1.
-  replicas: 0
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: ty-multiverse-consumer
+      app.kubernetes.io/name: ty-multiverse-consumer-rs
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: ty-multiverse-consumer
+        app.kubernetes.io/name: ty-multiverse-consumer-rs
     spec:
-      # Pod 最小權限：不呼叫 Kubernetes API，故不掛 SA token；非 root（2026-11-30 已在叢集驗證）
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40  # the binary waits up to 25 s for in-flight work, then requeues the rest
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
-      imagePullSecrets:
-      - name: dockerhub-credentials
-      affinity:
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-          - weight: 100
-            podAffinityTerm:
-              labelSelector:
-                matchExpressions:
-                - key: app
-                  operator: In
-                  values:
-                  - jenkins
-              topologyKey: "kubernetes.io/hostname"
-      volumes:
-      - name: tmp
-        emptyDir: {}
       containers:
-      - name: ty-multiverse-consumer
-        volumeMounts:
-        - name: tmp
-          mountPath: /tmp
+      - name: ty-multiverse-consumer-rs
+        image: ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-000000000000  # placeholder: set with kubectl set image
+        imagePullPolicy: IfNotPresent
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false
           capabilities:
             drop: ["ALL"]
-        image: papakao/ty-multiverse-consumer:latest
-        imagePullPolicy: Always
         ports:
         - containerPort: 8081
         resources:
           requests:
-            cpu: "25m"
-            memory: "448Mi"
+            cpu: "20m"
+            memory: "32Mi"
           limits:
-            cpu: "1"
-            memory: "1Gi"
+            cpu: "500m"
+            memory: "128Mi"
         startupProbe:
-          httpGet:
-            path: /actuator/health
-            port: 8081
-          initialDelaySeconds: 20
-          periodSeconds: 10
-          timeoutSeconds: 5
+          httpGet: {path: /actuator/health, port: 8081}
+          periodSeconds: 3
           failureThreshold: 30
         readinessProbe:
-          httpGet:
-            path: /actuator/health/readiness
-            port: 8081
-          initialDelaySeconds: 5
+          httpGet: {path: /actuator/health/readiness, port: 8081}
           periodSeconds: 5
-          timeoutSeconds: 3
-          failureThreshold: 6
+          failureThreshold: 3
         livenessProbe:
-          httpGet:
-            path: /actuator/health/liveness
-            port: 8081
-          initialDelaySeconds: 60
+          httpGet: {path: /actuator/health/liveness, port: 8081}
           periodSeconds: 15
-          timeoutSeconds: 5
           failureThreshold: 3
         env:
-        - name: SERVER_PORT
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: SERVER_PORT
-        - name: SPRING_PROFILES_ACTIVE
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: SPRING_PROFILES_ACTIVE
-        - name: LOGGING_LEVEL
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: LOGGING_LEVEL
-        - name: LOGGING_LEVEL_SPRINGFRAMEWORK
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: LOGGING_LEVEL_SPRINGFRAMEWORK
-        - name: SPRING_DATASOURCE_URL
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_URL
-        - name: SPRING_DATASOURCE_USERNAME
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_USERNAME
-        - name: SPRING_DATASOURCE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_PASSWORD
-        - name: SPRING_DATASOURCE_HOST
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_HOST
-        - name: SPRING_DATASOURCE_PORT
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_PORT
-        - name: SPRING_DATASOURCE_DBNAME
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: SPRING_DATASOURCE_DBNAME
-        - name: SPRING_DATASOURCE_SSLMODE
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: SPRING_DATASOURCE_SSLMODE
-        - name: KEYCLOAK_AUTH_SERVER_URL
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: KEYCLOAK_AUTH_SERVER_URL
-        - name: PUBLIC_REALM
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: PUBLIC_REALM
-        - name: PUBLIC_CLIENT_ID
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: PUBLIC_CLIENT_ID
-        - name: KEYCLOAK_CREDENTIALS_SECRET
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: KEYCLOAK_CREDENTIALS_SECRET
-        - name: PUBLIC_TYMB_URL
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: PUBLIC_TYMB_URL
-        - name: PUBLIC_FRONTEND_URL
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: PUBLIC_FRONTEND_URL
-        - name: PROJECT_ENV
-          valueFrom:
-            configMapKeyRef:
-              name: ty-multiverse-consumer-config
-              key: PROJECT_ENV
-        - name: REDIS_HOST
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: REDIS_HOST
-        - name: REDIS_CUSTOM_PORT
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: REDIS_CUSTOM_PORT
-        - name: REDIS_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: REDIS_PASSWORD
-        - name: REDIS_QUEUE_TYMB
-          valueFrom:
-            secretKeyRef:
-              name: ty-multiverse-consumer-secrets
-              key: REDIS_QUEUE_TYMB
-        - name: SPRING_DATASOURCE_ENABLED
-          value: "false"
-        # RabbitMQ 配置 - Production 環境啟用
-        - name: RABBITMQ_ENABLED
-          value: "true"
-        - name: RABBITMQ_HOST
-          value: "rabbitmq-service"
-        - name: RABBITMQ_PORT
-          value: "5672"
+        - {name: SERVER_PORT, value: "8081"}
+        - {name: CONSUMER_BUSINESS_EVENTS_ENABLED, value: "false"}
+        - {name: RABBITMQ_HOST, value: rabbitmq-service}
+        - {name: RABBITMQ_PORT, value: "5672"}
+        - {name: RABBITMQ_VIRTUAL_HOST, value: /}
         - name: RABBITMQ_USERNAME
-          valueFrom:
-            secretKeyRef:
-              name: rabbitmq-credentials
-              key: RABBITMQ_DEFAULT_USER
+          valueFrom: {secretKeyRef: {name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_USER}}
         - name: RABBITMQ_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: rabbitmq-credentials
-              key: RABBITMQ_DEFAULT_PASS
-        - name: RABBITMQ_VIRTUAL_HOST
-          value: "/"
-        # JVM 記憶體配置
-        - name: JAVA_OPTS
-          value: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+UseStringDeduplication"
-
----
-
-apiVersion: v1
-kind: Service
-metadata:
-  name: ty-multiverse-consumer
-  labels:
-    app.kubernetes.io/name: ty-multiverse-consumer
-spec:
-  selector:
-    app.kubernetes.io/name: ty-multiverse-consumer
-  ports:
-  - protocol: TCP
-    port: 80
-    targetPort: 8081
-  type: ClusterIP
+          valueFrom: {secretKeyRef: {name: rabbitmq-credentials, key: RABBITMQ_DEFAULT_PASS}}
+        - name: SPRING_DATASOURCE_HOST
+          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_HOST}}
+        - name: SPRING_DATASOURCE_PORT
+          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_PORT}}
+        - name: SPRING_DATASOURCE_DBNAME
+          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_DBNAME}}
+        - name: SPRING_DATASOURCE_USERNAME
+          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_USERNAME}}
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_PASSWORD}}
+        - name: SPRING_DATASOURCE_SSLMODE
+          valueFrom: {configMapKeyRef: {name: ty-multiverse-consumer-config, key: SPRING_DATASOURCE_SSLMODE}}

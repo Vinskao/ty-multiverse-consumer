@@ -2,7 +2,7 @@
 # on loopback-only random ports with one-time passwords. The PostgreSQL container
 # is paused and unpaused by the outage and shutdown tests.
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $suffix = [guid]::NewGuid().ToString('N')
 $mq = "consumer-rs-mq-$suffix"
 $pg = "consumer-rs-pg-$suffix"
@@ -42,7 +42,7 @@ try {
     $env:CONSUMER_TEST_AMQP_URL = "amqp://fixture:$($env:RABBITMQ_DEFAULT_PASS)@127.0.0.1:$(Get-LoopbackPort $mq 5672)/consumer-integration"
     $env:CONSUMER_TEST_POSTGRES_URL = "postgresql://fixture:$($env:POSTGRES_PASSWORD)@127.0.0.1:$(Get-LoopbackPort $pg 5432)/consumer_integration"
     $env:CONSUMER_TEST_PG_CONTAINER = $pg
-    cargo +1.88.0 test --manifest-path (Join-Path $repo 'rust/Cargo.toml') --locked --test runtime -- --ignored --test-threads=1
+    cargo +1.88.0 test --manifest-path (Join-Path $repo 'Cargo.toml') --locked --test runtime -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'Runtime end-to-end tests failed' }
 } finally {
     foreach ($container in $started) {

@@ -1,27 +1,36 @@
-# Start with a base image that has Java (using Eclipse Temurin for JDK 21)
-# This base includes Ubuntu's patched apt and libapt-pkg7.0 for CVE-2026-109518.
-FROM eclipse-temurin:21-jre@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
+FROM lukemathwalker/cargo-chef:0.1.71-rust-1.88.0-slim-bookworm@sha256:18c601ef6fc3e0d4277984c3c0c6a1b9542f9a9d3ee8177a29a4922843150285 AS chef
+WORKDIR /workspace
 
-# Set the working directory
-WORKDIR /app
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock ./
+COPY rust-toolchain.toml ./
+COPY src/ src/
+COPY tests/ tests/
+RUN cargo chef prepare --recipe-path recipe.json
 
-# Copy the application's JAR and dependencies
-COPY target/ty-multiverse-consumer.jar /app/ty-multiverse-consumer.jar
+FROM chef AS contract-test
+COPY --from=planner /workspace/recipe.json recipe.json
+RUN cargo chef cook --release --locked --recipe-path recipe.json
+COPY Cargo.toml Cargo.lock ./
+COPY rust-toolchain.toml ./
+COPY src/ src/
+COPY tests/ tests/
+COPY migrations/ migrations/
+RUN cargo test --release --locked
 
-# Set the working directory
-WORKDIR /app
+FROM chef AS builder
+COPY --from=planner /workspace/recipe.json recipe.json
+RUN cargo chef cook --release --locked --bin ty-multiverse-consumer --recipe-path recipe.json
+COPY Cargo.toml Cargo.lock ./
+COPY rust-toolchain.toml ./
+COPY src/ src/
+COPY migrations/ migrations/
+RUN cargo build --release --locked --bin ty-multiverse-consumer
 
-# Expose the application's port
+# Binary only: no shell, no package manager, runs as distroless "nonroot" (uid 65532).
+# rustls everywhere, so only glibc/libgcc from the cc image are needed.
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f AS runtime
+COPY --from=builder /workspace/target/release/ty-multiverse-consumer /usr/local/bin/ty-multiverse-consumer
+USER 65532:65532
 EXPOSE 8081
-
-# Set the environment variable for Spring profile
-ENV SPRING_PROFILES_ACTIVE=platform
-
-# Set JVM memory options
-ENV JAVA_OPTS="-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+UseStringDeduplication"
-
-# Run as the base image's non-root user (uid 1000); k8s also enforces runAsNonRoot
-USER 1000:1000
-
-# Run the application with the specified profile and JVM options
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/ty-multiverse-consumer.jar --spring.profiles.active=${SPRING_PROFILES_ACTIVE}"]
+ENTRYPOINT ["/usr/local/bin/ty-multiverse-consumer"]

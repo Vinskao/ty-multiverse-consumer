@@ -1,114 +1,38 @@
 # TY Multiverse Consumer
 
-![Java](https://img.shields.io/badge/Java-21%2B-ED8B00.svg) ![Spring WebFlux](https://img.shields.io/badge/Spring%20WebFlux-Reactive-6DB33F.svg) ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-Event%20Driven-FF6600.svg)
+![Rust](https://img.shields.io/badge/Rust-1.88-DEA584.svg) ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-lapin-FF6600.svg) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-SQLx-336791.svg)
 
-> A fully reactive message consumer service handling asynchronous operations and database transactions via RabbitMQ and R2DBC.
+RabbitMQ 業務請求的 consumer：從 16 個佇列讀請求、寫 PostgreSQL，再把結果回覆到 `async-result`。2026-11-30 起由 Rust 版取代 Java 版處理正式流量。
 
-## Table of Contents
+**`main` 只放 Rust，也是部署來源。** 舊的 Java（Spring WebFlux）版本保留在分支 [`java-legacy`](https://github.com/Vinskao/ty-multiverse-consumer/tree/java-legacy)，只在回滾時使用。
 
-- [Background](#background)
-- [Architecture](#architecture)
-- [Design Patterns](#design-patterns)
-
-## Background
-
-### 技術棧
-
-- **Web 層**：Spring WebFlux（Netty）
-- **DB 層**：Spring Data R2DBC（PostgreSQL），連線池上限 5
-- **MQ 層**：Reactor RabbitMQ + Spring AMQP 雙棧支援，完全 reactive 消息處理
-- **其他**：Virtual Threads 開啟（供一般任務池）
-
-### JPA/JDBC → R2DBC 遷移總覽
-
-| 組件 | 原技術棧 | 新技術棧 |
-|-----|---------|---------|
-| **依賴** | WebMVC + JPA + AMQP | WebFlux + R2DBC + Reactor RabbitMQ |
-| **Repository** | `JpaRepository`（JPQL） | `ReactiveCrudRepository`（原生 SQL）|
-| **Service** | 同步 `List<T>` | `Mono<T>` / `Flux<T>` 非阻塞 |
-| **Controller** | `ResponseEntity<T>` | `Mono<ResponseEntity<T>>` |
-| **MQ 消費者** | `@RabbitListener` 自動 ACK | `consumeManualAck` 手動 ACK/NACK |
-| **異常處理** | `@ControllerAdvice` | 責任鏈模式，`Mono<ResponseEntity>` |
-
-## Architecture
-
-### Reactive Streams 觀察者模式
-
-| 介面 | 角色 | 專案實現 |
-|-----|------|---------|
-| **Publisher<T>** | 數據生產者 | `Mono<T>`/`Flux<T>` |
-| **Subscriber<T>** | 數據消費者 | `subscribe()` 調用 |
-| **Subscription** | 訂閱管理 | 框架自動管理 |
-
-### WebFlux 架構流程
+## 架構
 
 ```mermaid
-graph TB
-    subgraph "☸️ Kubernetes Runtime"
-        StartupProbe[startupProbe<br/>/actuator/health]
-        ReadinessProbe[readinessProbe<br/>/actuator/health/readiness]
-        LivenessProbe[livenessProbe<br/>/actuator/health/liveness]
-    end
-
-    subgraph "⚙️ Service Layer"
-        Controller[Controller<br/>Mono&lt;ResponseEntity&gt;]
-        Service[Service<br/>Reactive Methods]
-        Repository[Repository<br/>ReactiveCrudRepository]
-    end
-
-    subgraph "🐰 Reactor RabbitMQ"
-        RabbitMQ[Reactive Consumers<br/>Manual ACK/NACK]
-        QueueConsumers[weapon-save / weapon-delete-all<br/>people-*]
-    end
-
-    subgraph "🗄️ PostgreSQL"
-        DB[(PostgreSQL<br/>R2DBC)]
-    end
-
-    subgraph "📬 RabbitMQ Server"
-        MQ[(RabbitMQ<br/>Queues & Exchanges)]
-    end
-
-    Controller --> Service
-    Service --> Repository
-    Repository --> DB
-
-    MQ --> RabbitMQ
-    RabbitMQ --> QueueConsumers
-    QueueConsumers --> Service
-    Service --> MQ
+flowchart TD
+    A["RabbitMQ 業務佇列"] --> B{"查去重表"}
+    B -->|已處理| E["回放原回覆"]
+    B -->|新請求| C["同一交易寫入"]
+    C --> D["提交交易"]
+    D --> E
+    E --> F["broker 確認後 ack"]
 ```
 
-### Redis 快取與冪等性
+| 項目 | 做法 |
+|---|---|
+| 技術 | tokio、lapin（RabbitMQ）、sqlx（PostgreSQL）、axum（健康檢查） |
+| 去重 | `consumer_request_inbox`（佇列＋requestId），寫入與去重記錄同一交易 |
+| 故障 | 依賴故障由斷路器暫停取件；單筆暫時性錯誤依 5、15、45 秒重試，用完進 dead-letter |
+| 業務事件 | `business_event_outbox`，預設關閉（`CONSUMER_BUSINESS_EVENTS_ENABLED`） |
 
-- **快取鍵**：`people:getAll` / `people:getByName:{name}`（TTL 60 秒）
-- **冪等鍵**：`idempotent:people:getAll:{requestId}`（TTL 5 分鐘）
-- Redis 未連線時自動降級（直接查 DB），不影響系統可用性
+詳細設計、切換與回滾紀錄：[docs/RUST_MIGRATION_PLAN.md](docs/RUST_MIGRATION_PLAN.md)。
 
-### MQ 消費者設定對比
+## 建置與測試
 
-| 特性 | Reactor RabbitMQ（預設） | Spring AMQP（保留） |
-|------|------------------|--------------------|
-| **I/O 模式** | 完全非阻塞 | 阻塞監聽 + reactive service |
-| **背壓控制** | 原生支援（prefetch=2） | 無 |
-| **並發控制** | `flatMap(concurrency=2)` | `@RabbitListener(concurrency)` |
-| **ACK 策略** | 手動 ACK/NACK | 自動 ACK |
-
-### 背壓控制層次
-
-```
-HTTP 請求頻率 → Netty 事件循環 (maxConnections=1000)
-              → MQ 消費速率 (prefetch=2)
-              → Service 處理並發 (flatMap=2)
-              → R2DBC 連線池 (max-size=5)
+```bash
+cargo +1.88.0 test --locked                 # 單元與契約測試
+pwsh tests/run-postgres.ps1                 # 拋棄式 PostgreSQL 整合測試
+pwsh tests/run-rabbitmq.ps1 -WithPostgres   # 真 RabbitMQ 整合測試
 ```
 
-## Design Patterns
-
-### 🎯 設計模式 (Design Patterns)
-
-- **觀察者模式 (Observer / Reactive Streams)**: `Mono<T>`/`Flux<T>` 作為 Publisher，整個架構事件驅動。
-- **責任鏈模式 (Chain of Responsibility)**: 異常處理鏈（`ValidationExceptionHandler` → `BusinessExceptionHandler` → `DefaultExceptionHandler`）。
-- **策略模式 (Strategy Pattern)**: 根據消息類型動態選擇對應的 Consumer 處理策略。
-
-> 啟動指令、本地 Redis 測試、K8s probe 調整請見 [AGENTS.md](AGENTS.md)。
+映像由 GitHub Actions（`.github/workflows/rust-image.yml`，ARM64 執行器）建置並推到 GHCR `ghcr.io/vinskao/ty-multiverse-consumer-rs`。不要在 OKE 節點上編譯 Rust。

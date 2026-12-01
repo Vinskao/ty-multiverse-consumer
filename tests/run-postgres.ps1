@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $container = "consumer-rs-pg-$([guid]::NewGuid().ToString('N'))"
 $oldPassword = $env:POSTGRES_PASSWORD
 $oldTestUrl = $env:CONSUMER_TEST_POSTGRES_URL
@@ -22,7 +22,7 @@ try {
         throw 'Expected a loopback-only PostgreSQL listener'
     }
     $env:CONSUMER_TEST_POSTGRES_URL = "postgresql://fixture:$($env:POSTGRES_PASSWORD)@127.0.0.1:$($Matches[1])/consumer_integration"
-    cargo +1.88.0 test --manifest-path (Join-Path $repo 'rust/Cargo.toml') --locked --test postgres -- --ignored
+    cargo +1.88.0 test --manifest-path (Join-Path $repo 'Cargo.toml') --locked --test postgres -- --ignored
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL integration tests failed' }
 } finally {
     if ($started) { docker stop $container | Out-Null }

@@ -3,9 +3,9 @@ name: Rust Consumer integration
 on:
   push:
     branches: [main]
-    paths: ['rust/**', 'tests/fixtures/**', '.github/workflows/rust-integration.yml']
+    paths: ['src/**', 'tests/**', 'migrations/**', 'Cargo.*', 'rust-toolchain.toml', 'Dockerfile', '.github/workflows/rust-integration.yml']
   pull_request:
-    paths: ['rust/**', 'tests/fixtures/**', '.github/workflows/rust-integration.yml']
+    paths: ['src/**', 'tests/**', 'migrations/**', 'Cargo.*', 'rust-toolchain.toml', 'Dockerfile', '.github/workflows/rust-integration.yml']
 
 permissions:
   contents: read
@@ -17,5 +17,5 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: rustup toolchain install 1.88.0 --profile minimal
-      - run: cargo +1.88.0 test --manifest-path rust/Cargo.toml --locked
-      - run: pwsh -NoProfile -File rust/tests/run-rabbitmq.ps1 -WithPostgres
+      - run: cargo +1.88.0 test --manifest-path Cargo.toml --locked
+      - run: pwsh -NoProfile -File tests/run-rabbitmq.ps1 -WithPostgres

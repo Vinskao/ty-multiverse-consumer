@@ -31,8 +31,8 @@ async fn weapon_read_handlers_match_production_fixtures() {
     let reads = WeaponReads::new(pool);
 
     for (queue, fixture) in [
-        (Queue::WeaponExists, include_str!("../../tests/fixtures/weapon-exists/production-shape.json")),
-        (Queue::WeaponGetByOwner, include_str!("../../tests/fixtures/weapon-get-by-owner/production-shape.json")),
+        (Queue::WeaponExists, include_str!("fixtures/weapon-exists/production-shape.json")),
+        (Queue::WeaponGetByOwner, include_str!("fixtures/weapon-get-by-owner/production-shape.json")),
     ] {
         let fixture: serde_json::Value = serde_json::from_str(fixture).unwrap();
         let request: AsyncRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
@@ -103,13 +103,13 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
         }
     }
 
-    assert_fixture(&people, &weapons, Queue::PeopleGetAll, include_str!("../../tests/fixtures/people-get-all/production-shape.json"), None).await;
-    assert_fixture(&people, &weapons, Queue::WeaponGetAll, include_str!("../../tests/fixtures/weapon-get-all/production-shape.json"), None).await;
-    assert_fixture(&people, &weapons, Queue::PeopleGetByName, include_str!("../../tests/fixtures/people-get-by-name/production-shape.json"),
+    assert_fixture(&people, &weapons, Queue::PeopleGetAll, include_str!("fixtures/people-get-all/production-shape.json"), None).await;
+    assert_fixture(&people, &weapons, Queue::WeaponGetAll, include_str!("fixtures/weapon-get-all/production-shape.json"), None).await;
+    assert_fixture(&people, &weapons, Queue::PeopleGetByName, include_str!("fixtures/people-get-by-name/production-shape.json"),
         Some("角色不存在: migration-fixture-missing-person")).await;
-    assert_fixture(&people, &weapons, Queue::WeaponGetByName, include_str!("../../tests/fixtures/weapon-get-by-name/production-shape.json"),
+    assert_fixture(&people, &weapons, Queue::WeaponGetByName, include_str!("fixtures/weapon-get-by-name/production-shape.json"),
         Some("武器不存在: migration-fixture-missing-weapon")).await;
-    assert_fixture(&people, &weapons, Queue::PeopleBatchDamage, include_str!("../../tests/fixtures/people-batch-damage/production-shape.json"), None).await;
+    assert_fixture(&people, &weapons, Queue::PeopleBatchDamage, include_str!("fixtures/people-batch-damage/production-shape.json"), None).await;
 
     sqlx::raw_sql(&format!(
         "INSERT INTO people ({PEOPLE_COLUMNS}) VALUES (
@@ -125,7 +125,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
     .await
     .unwrap();
 
-    assert_fixture(&people, &weapons, Queue::PeopleGetNames, include_str!("../../tests/fixtures/people-get-names/production-shape.json"), None).await;
+    assert_fixture(&people, &weapons, Queue::PeopleGetNames, include_str!("fixtures/people-get-names/production-shape.json"), None).await;
 
     let person = json!({
         "nameOriginal": "Original", "codeName": "code", "name": "Fixture Person", "physicPower": 10, "magicPower": 5,

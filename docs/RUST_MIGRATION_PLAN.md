@@ -46,8 +46,8 @@ flowchart LR
 - 正式 broker 快照有 17 個活躍佇列，含 `damage-calculation` 和 `async-result`。另外四個 weapon 宣告佇列及 `people-delete` 讀取時沒有 consumer，切換前仍須確認拓撲與呼叫者。
 - 透過正常正式讀取操作呼叫 Gateway 的 people names 與 weapons，於 OKE 端以 request ID 配對 Java 日誌中的請求與回覆。只取欄位、JSON 型別和固定狀態，替換 request ID、時間和資料值後放入兩個 `production-shape.json`。這兩份能驗證 envelope。各佇列的業務資料及副作用還需要測試環境重放。錄製期間未從正式佇列領取或重送訊息。
 - 同法補上 `people-get-all` 的成功回覆，以及 `people-get-by-name`、`weapon-get-by-name` 的找不到資料回覆。後兩個正式請求的 MQ payload 是 JSON 字串欄位，回覆為 `failed`、`data: null`、字串 `error`。測試使用合成錯誤文字，Gateway 當時將這兩個找不到資料的回覆轉成 HTTP 500。
-- `mvn -B test` 的 `AsyncResultWireContractTest` 與 `cargo test --manifest-path rust/Cargo.toml --locked` 的 `wire_contract` 共用 fixture。下一批需要涵蓋快取命中的 JSON 字串回覆、資料物件的欄位與日期、失敗回覆，以及寫入交易與發布確認。
-- `rust/Dockerfile` 使用已固定 digest 的預建 cargo-chef 映像，依 manifest、lockfile 和目標配置製作依賴層，在外部 Docker 以 `docker build --platform linux/arm64 --target contract-test -f rust/Dockerfile .` 驗證。這是契約測試映像。完整服務映像的冷／暖建置時間須在接入依賴後重新量測。
+- `mvn -B test` 的 `AsyncResultWireContractTest` 與 `cargo test --manifest-path Cargo.toml --locked` 的 `wire_contract` 共用 fixture。下一批需要涵蓋快取命中的 JSON 字串回覆、資料物件的欄位與日期、失敗回覆，以及寫入交易與發布確認。
+- `Dockerfile` 使用已固定 digest 的預建 cargo-chef 映像，依 manifest、lockfile 和目標配置製作依賴層，在外部 Docker 以 `docker build --platform linux/arm64 --target contract-test -f Dockerfile .` 驗證。這是契約測試映像。完整服務映像的冷／暖建置時間須在接入依賴後重新量測。
 
 1. **錄契約**：從正式 Java consumer 的日誌與 `async-result` 收集每個佇列的實際請求與回覆，去除個資後存成 fixture（`tests/fixtures/<queue>/*.json`）。這也是 Java 版目前缺的回歸測試。
 2. **契約測試先行（TDD）**：每個佇列一組測試：輸入訊息 → 預期 DB 變化、回覆 JSON、outbox 列。Java 與 Rust 跑同一組 fixture。
@@ -80,13 +80,13 @@ flowchart TD
     I -->|發布失敗| S
 ```
 
-開發方法採用 `rust/tests/delivery.rs` 先定義交付順序，以 `CircuitBreaker::process` 作為處理入口。九個查詢／計算佇列走 `execute_read`，七個寫入佇列走 `execute_or_replay`。永久業務錯誤回傳 `StoredReply::Failed`，並在回覆確認後 ack。資料庫 adapter 必須以同一交易提交寫入、outbox 與結果，重送時依佇列和 request ID 讀回結果。
+開發方法採用 `tests/delivery.rs` 先定義交付順序，以 `CircuitBreaker::process` 作為處理入口。九個查詢／計算佇列走 `execute_read`，七個寫入佇列走 `execute_or_replay`。永久業務錯誤回傳 `StoredReply::Failed`，並在回覆確認後 ack。資料庫 adapter 必須以同一交易提交寫入、outbox 與結果，重送時依佇列和 request ID 讀回結果。
 
 RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不可用時停止取件，保留手上未 ack 的訊息及原本次數，每 **5 秒**探測一次，兩項都正常才恢復。只對單筆可重試寫入使用 **5、15、45 秒**退避，最多三次。由可信任的重試路徑保存計數，重試發布確認後才 ack 原訊息。耗盡後發布 dead-letter 並告警。dead-letter 發布失敗時保留原訊息，等健康恢復重試移交，避免再次執行業務處理。
 
 讀取錯誤直接嘗試回覆 Failed，確認後 ack。回覆發布也失敗時停放原訊息，恢復後只補送 Failed。adapter 在 broker 重連後也要保留此語意，收到重送的已處理讀取不能再次查詢。無法取得 request ID 的畸形讀取直接 ack 丟棄，避免 broker DLX。
 
-以 `cargo test --manifest-path rust/Cargo.toml --locked --test delivery` 驗證投遞規則、讀取 Failed 回覆及虛擬時間中 20 分鐘 DB 斷線。測試使用替身驗證處理流程。實際停止訂閱、健康探測、重試發布與 settlement 尚待 adapter 整合測試。
+以 `cargo test --manifest-path Cargo.toml --locked --test delivery` 驗證投遞規則、讀取 Failed 回覆及虛擬時間中 20 分鐘 DB 斷線。測試使用替身驗證處理流程。實際停止訂閱、健康探測、重試發布與 settlement 尚待 adapter 整合測試。
 
 ### 正式 fixture 覆蓋
 
@@ -96,7 +96,7 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 
 ### 已移植並驗證的讀取佇列
 
-`rust/src/handlers.rs` 的 `PeopleReads`、`WeaponReads` 已涵蓋 `people-get-all`、`people-get-by-name`、`people-get-names`、`people-batch-damage`、`weapon-get-all`、`weapon-get-by-name`、`weapon-get-by-owner`、`weapon-exists`（`damage-calculation` 尚未移植）。以 SQL `jsonb_build_object` 產生與 Jackson 相同的欄位名與 null，時間欄位為 `2026-11-02T07:22:07.603916` 格式。驗證在 `rust/tests/postgres.rs`（隔離 PostgreSQL，`--ignored`）：八個佇列的 fixture 與有資料的案例，另有傷害計算單元測試。
+`src/handlers.rs` 的 `PeopleReads`、`WeaponReads` 已涵蓋 `people-get-all`、`people-get-by-name`、`people-get-names`、`people-batch-damage`、`weapon-get-all`、`weapon-get-by-name`、`weapon-get-by-owner`、`weapon-exists`（`damage-calculation` 尚未移植）。以 SQL `jsonb_build_object` 產生與 Jackson 相同的欄位名與 null，時間欄位為 `2026-11-02T07:22:07.603916` 格式。驗證在 `tests/postgres.rs`（隔離 PostgreSQL，`--ignored`）：八個佇列的 fixture 與有資料的案例，另有傷害計算單元測試。
 
 與 Java 一致的語意：
 
@@ -108,7 +108,7 @@ RabbitMQ adapter 必須讓各訂閱共享同一個斷路器。DB 或 broker 不�
 
 ### 已移植並驗證的寫入佇列（2026-11-30）
 
-`rust/src/writes.rs` 的 `writes::handle` 涵蓋 `people-insert`、`people-insert-multiple`、`people-update`、`people-delete-all`、`weapon-save`、`weapon-delete`、`weapon-delete-all`。每個請求都在 `Inbox::execute_write` 內執行：去重、業務 SQL、outbox 事件與保存的回覆同屬一個交易。
+`src/writes.rs` 的 `writes::handle` 涵蓋 `people-insert`、`people-insert-multiple`、`people-update`、`people-delete-all`、`weapon-save`、`weapon-delete`、`weapon-delete-all`。每個請求都在 `Inbox::execute_write` 內執行：去重、業務 SQL、outbox 事件與保存的回覆同屬一個交易。
 
 ```mermaid
 flowchart TD
@@ -126,7 +126,7 @@ flowchart TD
 
 - 正式環境沒有設定 `RABBITMQ_LEGACY_ENABLED`，`application.yml` 預設為 false，所以實際處理寫入佇列的是 `ReactivePeopleConsumer`、`ReactiveWeaponConsumer`。回覆資料、錯誤字首、SQL 語意依這兩個 listener 與 `PeopleService`、`WeaponService`。
 - **正式 Java 目前不寫任何業務事件。** `withSucceededEvent`／`recordFailedQuietly`／`recordAfter` 只出現在 legacy 的 `PeopleConsumer`、`WeaponConsumer`。Rust 依 legacy listener 的事件格式寫入 outbox，切換後 `tymb-events` 才會開始收到寫入事件，下游要能接受。
-- 寫入佇列沒有正式 fixture。測試的預期 JSON 依 Java 程式推導，並在 `rust/tests/postgres/writes.rs` 註明。
+- 寫入佇列沒有正式 fixture。測試的預期 JSON 依 Java 程式推導，並在 `tests/postgres/writes.rs` 註明。
 
 #### 已驗證的行為
 
@@ -190,9 +190,9 @@ flowchart LR
     P -->|耗盡| D[ty-consumer-rs.dead-letter]
 ```
 
-先加入 `rust/tests/rabbitmq.rs` 的 Broker 測試，確認缺少 adapter 時編譯失敗，再實作 publisher 和 subscription。使用 Rust 1.88，與 cargo-chef 建置版本一致。RabbitMQ 4.1.8 為查到的正式 broker 版本，隔離測試也使用固定的 4.1.8 版映像。
+先加入 `tests/rabbitmq.rs` 的 Broker 測試，確認缺少 adapter 時編譯失敗，再實作 publisher 和 subscription。使用 Rust 1.88，與 cargo-chef 建置版本一致。RabbitMQ 4.1.8 為查到的正式 broker 版本，隔離測試也使用固定的 4.1.8 版映像。
 
-Adapter 自行宣告 namespaced DLQ 和寫入重試佇列。重試佇列使用 quorum 與至少一次 dead-letter，TTL 期滿經預設交換器回到原業務佇列。發布設定 mandatory，只有收到沒有 return 的 publisher ack 才交回成功。重試計數以 `x-ty-consumer-attempt` 表示。業務佇列及既有交換器綁定由現有拓撲提供。本機 runner `pwsh -File rust/tests/run-rabbitmq.ps1` 使用一次性密碼與僅 loopback 的隨機埠。
+Adapter 自行宣告 namespaced DLQ 和寫入重試佇列。重試佇列使用 quorum 與至少一次 dead-letter，TTL 期滿經預設交換器回到原業務佇列。發布設定 mandatory，只有收到沒有 return 的 publisher ack 才交回成功。重試計數以 `x-ty-consumer-attempt` 表示。業務佇列及既有交換器綁定由現有拓撲提供。本機 runner `pwsh -File tests/run-rabbitmq.ps1` 使用一次性密碼與僅 loopback 的隨機埠。
 
 此階段完成 RabbitMQ 操作介面。斷路器驅動全部訂閱、失敗後重連、SIGTERM 30 秒 drain 和 DB 工作仍需接至執行程序，未連至正式 Broker。首次上線宣告新佇列前須核對正式帳號的權限及拓撲，凡需變更正式既有拓撲須先確認。
 
@@ -215,13 +215,13 @@ flowchart TD
 
 Relay 依既有 `occurred_at, id` 順序選擇到期事件並鎖定列。透過 Lapin 發送到 `tymb-event-exchange`，使用 `event.<eventType>` 和既有 event ID，最多等五秒確認。未確認或無路由的事件保留，退避從 2 秒開始倍增、上限 300 秒。寫回資料庫前若程序中止，事件可能重送，下游沿用 event ID 去重。輪詢／清除排程、部署設定及告警接線仍需接到執行程序。
 
-執行 `pwsh -File rust/tests/run-postgres.ps1` 驗證交易，再用 `pwsh -File rust/tests/run-rabbitmq.ps1 -WithPostgres` 同時啟動兩個隔離容器，驗證既有 outbox 列發到 RabbitMQ 後才標記已發布。runner 使用一次性密碼與 loopback 埠。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
+執行 `pwsh -File tests/run-postgres.ps1` 驗證交易，再用 `pwsh -File tests/run-rabbitmq.ps1 -WithPostgres` 同時啟動兩個隔離容器，驗證既有 outbox 列發到 RabbitMQ 後才標記已發布。runner 使用一次性密碼與 loopback 埠。正式連線依部署 Secret 注入，這個階段只在隔離資料庫測試 schema。
 
 GitHub Actions 的 Rust integration 工作在對應路徑變更時跑相同測試。這條工作使用 GitHub runner 上的隔離容器，和 OKE 的 Jenkins 部署分開。
 
 ### 執行程序（runtime，2026-11-30）
 
-`rust/src/main.rs` → `runtime::run`。啟動順序：讀環境變數 → 先開 HTTP（liveness 可回應）→ `Inbox::migrate` → 連 RabbitMQ、宣告與 Java 相同的拓撲（`topology.rs`）、開 publisher confirms 與 DLQ／重試佇列 → 16 個佇列各一個 subscription（沿用 `Queue::prefetch`）→ readiness 變 UP。
+`src/main.rs` → `runtime::run`。啟動順序：讀環境變數 → 先開 HTTP（liveness 可回應）→ `Inbox::migrate` → 連 RabbitMQ、宣告與 Java 相同的拓撲（`topology.rs`）、開 publisher confirms 與 DLQ／重試佇列 → 16 個佇列各一個 subscription（沿用 `Queue::prefetch`）→ readiness 變 UP。
 
 ```mermaid
 flowchart TD
@@ -283,11 +283,11 @@ cargo run --locked
 curl http://localhost:18081/actuator/health/readiness
 ```
 
-端對端測試（`tests/runtime.rs`，`#[ignore]`）：`pwsh -File rust/tests/run-runtime.ps1` 啟動一次性 RabbitMQ 4.1.8 與 PostgreSQL 16.11，跑四個測試：讀取回覆、寫入只提交一次且重送回放、`docker pause` DB 時停止消費（不 ack、不進 DLQ、readiness 503）並在恢復後完成、關機時進行中的訊息回到佇列。也可以自備容器，設定 `CONSUMER_TEST_AMQP_URL`、`CONSUMER_TEST_POSTGRES_URL`、`CONSUMER_TEST_PG_CONTAINER` 後執行 `cargo test --locked --test runtime -- --ignored --test-threads=1`。
+端對端測試（`tests/runtime.rs`，`#[ignore]`）：`pwsh -File tests/run-runtime.ps1` 啟動一次性 RabbitMQ 4.1.8 與 PostgreSQL 16.11，跑四個測試：讀取回覆、寫入只提交一次且重送回放、`docker pause` DB 時停止消費（不 ack、不進 DLQ、readiness 503）並在恢復後完成、關機時進行中的訊息回到佇列。也可以自備容器，設定 `CONSUMER_TEST_AMQP_URL`、`CONSUMER_TEST_POSTGRES_URL`、`CONSUMER_TEST_PG_CONTAINER` 後執行 `cargo test --locked --test runtime -- --ignored --test-threads=1`。
 
 #### 映像
 
-`docker buildx build --platform linux/arm64 --target runtime -f rust/Dockerfile .`：cargo-chef 依賴層 → `cargo build --release --bin ty-multiverse-consumer` → `gcr.io/distroless/cc-debian12:nonroot`（固定 digest，uid 65532，沒有 shell），映像內只有 binary。2026-11-30 本機 buildx（QEMU）建出 linux/arm64 映像 14 MB，在 arm64 模擬下啟動，缺少設定時以 exit 2 結束。尚未接上 Jenkins 和 k8s 清單，切換前還要改 Deployment：image、移除 `JAVA_OPTS`、調低記憶體 request/limit、`readOnlyRootFilesystem: true`。
+`docker buildx build --platform linux/arm64 --target runtime -f Dockerfile .`：cargo-chef 依賴層 → `cargo build --release --bin ty-multiverse-consumer` → `gcr.io/distroless/cc-debian12:nonroot`（固定 digest，uid 65532，沒有 shell），映像內只有 binary。2026-11-30 本機 buildx（QEMU）建出 linux/arm64 映像 14 MB，在 arm64 模擬下啟動，缺少設定時以 exit 2 結束。尚未接上 Jenkins 和 k8s 清單，切換前還要改 Deployment：image、移除 `JAVA_OPTS`、調低記憶體 request/limit、`readOnlyRootFilesystem: true`。
 
 ## 建置成本（先解決）
 
@@ -354,3 +354,8 @@ ssh oke-node 'kubectl scale deploy ty-multiverse-consumer --replicas=1'
 **切換期間不要推送會讓 Jenkins 重新部署 Java 的 commit 而不先改 `replicas`**：目前 `k8s/deployment.yaml` 的 Java replicas 是 0，推送是安全的；若回滾，記得同時改回 1。穩定一週後才移除 Java 程式與 Jenkins 步驟（需使用者同意）。
 
 **Jenkins 已停建 Java（2026-12-01）**：`Jenkinsfile` 的 `JAVA_CONSUMER_BUILD` 預設 `'false'`，六個階段都有 `when` 條件，推送後 Jenkins 只會很快跳過，不再編譯或部署。回滾 Java 時改成 `'true'`、`k8s/deployment.yaml` 的 replicas 改 1，並先把 Rust 縮到 0。
+
+
+## 2026-12-01：main 只留 Rust
+
+Java 程式與 Jenkins 流程移到分支 `java-legacy`；`main` 的 Rust crate 從 `rust/` 搬到 repo 根目錄（`Cargo.toml`、`src/`、`tests/`、`Dockerfile`），`k8s/deployment-rs.yaml` 改名 `k8s/deployment.yaml`（replicas 1，與正式一致），`Jenkinsfile` 只留空流程。**回滾 Java**：先把 Rust 縮到 0，從 `java-legacy` 取得 Java 的 `k8s/deployment.yaml`（replicas 改 1）與 Jenkinsfile 重新建置；Docker Hub 上 `papakao/ty-multiverse-consumer` 既有映像也可直接使用。`include_str!` 與 Dockerfile 路徑已隨搬移調整。

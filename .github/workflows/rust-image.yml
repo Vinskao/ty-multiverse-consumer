@@ -7,7 +7,7 @@ name: Rust Consumer image
 on:
   push:
     branches: [main]
-    paths: ['rust/**', 'tests/fixtures/**', '.github/workflows/rust-image.yml']
+    paths: ['src/**', 'tests/**', 'migrations/**', 'Cargo.*', 'rust-toolchain.toml', 'Dockerfile', '.github/workflows/rust-image.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,8 @@ jobs:
         run: |
           IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ty-multiverse-consumer-rs
           TAG=sha-${GITHUB_SHA::12}
-          docker build --target contract-test -f rust/Dockerfile .
-          docker build --target runtime -f rust/Dockerfile \
+          docker build --target contract-test -f Dockerfile .
+          docker build --target runtime -f Dockerfile \
             --label org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY} \
             --label org.opencontainers.image.revision=${GITHUB_SHA} \
             -t ${IMAGE}:${TAG} .
