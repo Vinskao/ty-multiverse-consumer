@@ -25,6 +25,8 @@ flowchart TD
 | 故障 | 依賴故障由斷路器暫停取件；單筆暫時性錯誤依 5、15、45 秒重試，用完進 dead-letter |
 | 業務事件 | `business_event_outbox`，預設關閉（`CONSUMER_BUSINESS_EVENTS_ENABLED`） |
 
+**不熟 Rust？先讀 [docs/RUST_FOR_JAVA_ENGINEERS.md](docs/RUST_FOR_JAVA_ENGINEERS.md)**（Java 對照表、閱讀順序、新增佇列步驟）。
+
 詳細設計、切換與回滾紀錄：[docs/RUST_MIGRATION_PLAN.md](docs/RUST_MIGRATION_PLAN.md)。
 
 ## 建置與測試

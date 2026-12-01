@@ -1,5 +1,7 @@
 # Consumer 改寫為 Rust：計畫（2026-11-30）
 
+Java 工程師讀程式請先看 [RUST_FOR_JAVA_ENGINEERS.md](RUST_FOR_JAVA_ENGINEERS.md)。
+
 狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 取代 Java 處理 16 個業務佇列，Java replicas 為 0、程式移到分支 `java-legacy`，Jenkins 已停建 Java。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
 
 ## 為什麼是 consumer
