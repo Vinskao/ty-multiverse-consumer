@@ -40,7 +40,27 @@ flowchart LR
 
 建議 crate：`tokio`、`lapin`（AMQP）、`sqlx`（Postgres，編譯期檢查查詢）、`axum`（HTTP 與 health）、`serde`/`serde_json`、`chrono`、`redis`、`tracing`。
 
+## 自動部署
+
+```mermaid
+flowchart LR
+  P[main push] --> A[GitHub Actions 整合測試]
+  P --> I[GitHub Actions ARM64 映像與 GHCR]
+  P --> J[Jenkins 等待相同 commit]
+  A --> J
+  I --> J
+  J --> G{Java 0 副本且 Rust 1 副本}
+  G -->|是| D[更新映像並等待 OKE rollout]
+  G -->|否| S[停止並回報]
+```
+
 ## 開發方法
+
+### 2026-12-01 自動部署
+
+每次 main push 觸發映像及整合工作。Jenkins 使用既有 folder credential `GITHUB_TOKEN` 讀取 GitHub Actions 狀態，等待相同 commit 的兩個 push 執行成功，再用既有 Kubernetes service account 更新 Rust consumer 的 SHA 映像並等 rollout。較舊的 Jenkins 執行偵測到 main 已前進時跳過。Java 非零或 Rust 非一副本時停止，避免覆蓋回滾及維護狀態。
+
+執行 `PYTHONPATH=scripts python -m unittest discover -s tests -p test_deploy_wait.py` 驗證等待、失敗及成功狀態。正式部署另核對 Jenkins 執行、映像 SHA 和 rollout。
 
 ### 2026-11-30 基準與第一批契約
 

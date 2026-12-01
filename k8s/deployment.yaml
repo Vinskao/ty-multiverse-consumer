@@ -1,5 +1,5 @@
-# Rust consumer (ty-multiverse-consumer-rs), the only consumer since 2026-11-30. Applied by hand; the image tag is set with
-# `kubectl set image` to the sha-<commit> tag built by .github/workflows/rust-image.yml. The Java consumer lives on branch java-legacy.
+# Rust consumer (ty-multiverse-consumer-rs). This manifest is applied by hand. Jenkins updates the image after
+# GitHub Actions builds and tests the matching commit. The Java consumer lives on branch java-legacy.
 # replicas 1 matches production: applying this file must not take the queues offline.
 apiVersion: apps/v1
 kind: Deployment

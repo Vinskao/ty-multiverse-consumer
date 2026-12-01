@@ -7,7 +7,7 @@ name: Rust Consumer image
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'tests/**', 'migrations/**', 'Cargo.*', 'rust-toolchain.toml', 'Dockerfile', '.github/workflows/rust-image.yml']
+
   workflow_dispatch:
 
 permissions:

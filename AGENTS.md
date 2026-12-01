@@ -27,8 +27,8 @@ pwsh tests/run-runtime.ps1
 ## 部署
 
 1. 推送到 `main` 後，GitHub Actions 跑契約測試並建映像，推到 GHCR，標籤 `sha-<commit 前 12 碼>`。
-2. 在叢集：`kubectl set image deploy/ty-multiverse-consumer-rs ty-multiverse-consumer-rs=ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-<tag>`。
-3. `k8s/deployment.yaml` 手動套用，Jenkins 不參與（`Jenkinsfile` 是空的）。
+2. Jenkins 等待相同 commit 的 GitHub Actions 映像與整合測試成功，檢查 consumer 副本狀態後更新叢集映像並等待 rollout。
+3. `k8s/deployment.yaml` 仍以人工管理。查驗 Jenkins 部署紀錄及實際映像 SHA。
 
 ## 規則
 
