@@ -109,7 +109,7 @@ fn empty_person() -> Value {
     for key in [
         "title", "firstName", "lastName", "codeFirstName", "codeLastName", "name", "physicPower", "magicPower", "utilityPower", "dob", "race",
         "attributes", "gender", "assSize", "boobsSize", "heightCm", "weightKg", "profession", "combat",
-        "favoriteFoods", "job", "physics", "knownAs", "personality", "interest", "likes", "dislikes",
+        "favoriteFoods", "job", "physics", "personality", "interest", "likes", "dislikes",
         "concubine", "faction", "armyId", "armyName", "deptId", "deptName", "originArmyId", "originArmyName",
         "gaveBirth", "email", "age", "proxy", "baseAttributes", "bonusAttributes", "stateAttributes",
         "embedding", "createdAt", "updatedAt", "version",

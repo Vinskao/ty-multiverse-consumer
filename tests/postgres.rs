@@ -114,7 +114,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
     sqlx::raw_sql(&format!(
         "INSERT INTO people ({PEOPLE_COLUMNS}) VALUES (
            'Original', 'Given', 'Family', 'code', 'name', 'Fixture Person', 10, 5, 1, '1990-01-01', 'elf', 'fire',
-           'f', 'M', 'S', 170, 55, 'mage', 'high', 'noodles', 'guard', 'light', 'alias',
+           'f', 'M', 'S', 170, 55, 'mage', 'high', 'noodles', 'guard', 'light',
            'calm', 'books', 'tea', 'rain', 'none', 'north', 1, 'army', 2, 'dept',
            3, 'origin', false, 'a@example.com', 30, 'proxy', '{{}}', '{{}}',
            'burn', '2026-11-02 07:22:07.603916', NULL, 2);
@@ -132,7 +132,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
         "codeFirstName": "code", "codeLastName": "name", "name": "Fixture Person", "physicPower": 10, "magicPower": 5,
         "utilityPower": 1, "dob": "1990-01-01", "race": "elf", "attributes": "fire", "gender": "f", "assSize": "M",
         "boobsSize": "S", "heightCm": 170, "weightKg": 55, "profession": "mage", "combat": "high",
-        "favoriteFoods": "noodles", "job": "guard", "physics": "light", "knownAs": "alias", "personality": "calm",
+        "favoriteFoods": "noodles", "job": "guard", "physics": "light", "personality": "calm",
         "interest": "books", "likes": "tea", "dislikes": "rain", "concubine": "none", "faction": "north", "armyId": 1,
         "armyName": "army", "deptId": 2, "deptName": "dept", "originArmyId": 3, "originArmyName": "origin",
         "gaveBirth": false, "email": "a@example.com", "age": 30, "proxy": "proxy", "baseAttributes": "{}",

@@ -51,7 +51,6 @@ const PEOPLE: &[Field] = &[
     ("favoriteFoods", "favorite_foods", Kind::Text),
     ("job", "job", Kind::Text),
     ("physics", "physics", Kind::Text),
-    ("knownAs", "known_as", Kind::Text),
     ("personality", "personality", Kind::Text),
     ("interest", "interest", Kind::Text),
     ("likes", "likes", Kind::Text),
@@ -536,7 +535,11 @@ fn convert(payload: Option<&Value>, fields: &[Field], entity: &str) -> Result<Ma
     };
     let mut converted = Map::new();
     for (json, _, kind) in fields {
-        let value = coerce(object.get(*json).unwrap_or(&Value::Null), *kind).map_err(|problem| {
+        let mut source = object.get(*json).unwrap_or(&Value::Null);
+        if *json == "title" && source.is_null() {
+            source = object.get("knownAs").unwrap_or(&Value::Null);
+        }
+        let value = coerce(source, *kind).map_err(|problem| {
             business(
                 "IllegalArgumentException",
                 format!("Cannot convert payload field `{json}` of {entity}: {problem}"),
@@ -644,6 +647,18 @@ async fn normalize_timestamps(db: &mut PgConnection, entity: &mut Map<String, Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_canonical_title_and_accepts_legacy_messages() {
+        let legacy = json!({"name": "Fixture", "knownAs": "Legacy"});
+        let person = convert(Some(&legacy), PEOPLE, "People").ok().unwrap();
+        assert_eq!(person.get("title"), Some(&json!("Legacy")));
+        assert!(!person.contains_key("knownAs"));
+
+        let current = json!({"name": "Fixture", "title": "Current", "knownAs": "Legacy"});
+        let person = convert(Some(&current), PEOPLE, "People").ok().unwrap();
+        assert_eq!(person.get("title"), Some(&json!("Current")));
+    }
 
     #[test]
     fn people_payload_preserves_explicit_name_parts() {

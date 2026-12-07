@@ -21,7 +21,7 @@ pub(crate) const PEOPLE_JSON: &str = "jsonb_build_object(
     'dob', dob, 'race', race, 'attributes', attributes, 'gender', gender,
     'assSize', ass_size, 'boobsSize', boobs_size, 'heightCm', height_cm, 'weightKg', weight_kg,
     'profession', profession, 'combat', combat, 'favoriteFoods', favorite_foods, 'job', job,
-    'physics', physics, 'knownAs', known_as, 'personality', personality, 'interest', interest,
+    'physics', physics, 'personality', personality, 'interest', interest,
     'likes', likes, 'dislikes', dislikes, 'concubine', concubine, 'faction', faction,
     'armyId', army_id, 'armyName', army_name, 'deptId', dept_id, 'deptName', dept_name,
     'originArmyId', origin_army_id, 'originArmyName', origin_army_name, 'gaveBirth', gave_birth,
