@@ -395,3 +395,6 @@ Java 程式與 Jenkins 流程移到分支 `java-legacy`；`main` 的 Rust crate 
 | 正式 `people` 欄位預設值 | **未查**：需要進正式 Postgres 查 `information_schema`，執行權限被擋下，等使用者決定。 |
 | `people-delete` 與四個 weapon 佇列沒有 consumer | 這些佇列在 Backend 只有 `sendPeopleDeleteAllRequest` 與 `sendWeaponExistsRequest` 有呼叫者（已涵蓋）；其餘沒有發布者，不需要訂閱。 |
 | 寫入佇列正式驗證 | 仍待第一筆真實寫入：看日誌與 `consumer_request_inbox`。不要為了驗證而寫測試資料。 |
+
+
+2026-12-07：手動以 `kubectl set image` 部署 `sha-715ae13b6cfc`（`firstName`／`lastName` 寫入），rollout 成功、Ready 1/1、啟動訂閱 15 個佇列、dead-letter 為空。Java 已下線。
