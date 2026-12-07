@@ -107,7 +107,7 @@ fn person_payload(name: &str) -> Value {
 fn empty_person() -> Value {
     let mut value = json!({});
     for key in [
-        "nameOriginal", "codeName", "name", "physicPower", "magicPower", "utilityPower", "dob", "race",
+        "nameOriginal", "firstName", "lastName", "codeName", "name", "physicPower", "magicPower", "utilityPower", "dob", "race",
         "attributes", "gender", "assSize", "boobsSize", "heightCm", "weightKg", "profession", "combat",
         "favoriteFoods", "job", "physics", "knownAs", "personality", "interest", "likes", "dislikes",
         "concubine", "faction", "armyId", "armyName", "deptId", "deptName", "originArmyId", "originArmyName",

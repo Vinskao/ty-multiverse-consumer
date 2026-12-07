@@ -113,7 +113,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
 
     sqlx::raw_sql(&format!(
         "INSERT INTO people ({PEOPLE_COLUMNS}) VALUES (
-           'Original', 'code', 'Fixture Person', 10, 5, 1, '1990-01-01', 'elf', 'fire',
+           'Original', 'Given', 'Family', 'code', 'Fixture Person', 10, 5, 1, '1990-01-01', 'elf', 'fire',
            'f', 'M', 'S', 170, 55, 'mage', 'high', 'noodles', 'guard', 'light', 'alias',
            'calm', 'books', 'tea', 'rain', 'none', 'north', 1, 'army', 2, 'dept',
            3, 'origin', false, 'a@example.com', 30, 'proxy', '{{}}', '{{}}',
@@ -128,7 +128,8 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
     assert_fixture(&people, &weapons, Queue::PeopleGetNames, include_str!("fixtures/people-get-names/production-shape.json"), None).await;
 
     let person = json!({
-        "nameOriginal": "Original", "codeName": "code", "name": "Fixture Person", "physicPower": 10, "magicPower": 5,
+        "nameOriginal": "Original", "firstName": "Given", "lastName": "Family",
+        "codeName": "code", "name": "Fixture Person", "physicPower": 10, "magicPower": 5,
         "utilityPower": 1, "dob": "1990-01-01", "race": "elf", "attributes": "fire", "gender": "f", "assSize": "M",
         "boobsSize": "S", "heightCm": 170, "weightKg": 55, "profession": "mage", "combat": "high",
         "favoriteFoods": "noodles", "job": "guard", "physics": "light", "knownAs": "alias", "personality": "calm",

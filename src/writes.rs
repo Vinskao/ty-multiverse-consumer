@@ -30,6 +30,8 @@ type Field = (&'static str, &'static str, Kind);
 
 const PEOPLE: &[Field] = &[
     ("nameOriginal", "name_original", Kind::Text),
+    ("firstName", "first_name", Kind::Text),
+    ("lastName", "last_name", Kind::Text),
     ("codeName", "code_name", Kind::Text),
     ("name", "name", Kind::Text),
     ("physicPower", "physic_power", Kind::Int),
@@ -625,6 +627,14 @@ async fn normalize_timestamps(db: &mut PgConnection, entity: &mut Map<String, Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_payload_preserves_explicit_name_parts() {
+        let payload = json!({"name": "A", "firstName": "小明", "lastName": "王"});
+        let person = convert(Some(&payload), PEOPLE, "People").ok().unwrap();
+        assert_eq!(person.get("firstName"), Some(&json!("小明")));
+        assert_eq!(person.get("lastName"), Some(&json!("王")));
+    }
 
     #[test]
     fn coercion_follows_jackson_defaults() {

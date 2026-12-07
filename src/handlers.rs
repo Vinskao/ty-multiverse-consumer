@@ -16,6 +16,7 @@ pub(crate) const WEAPON_JSON: &str = "jsonb_build_object(
 
 pub(crate) const PEOPLE_JSON: &str = "jsonb_build_object(
     'nameOriginal', name_original, 'codeName', code_name, 'name', name,
+    'firstName', first_name, 'lastName', last_name,
     'physicPower', physic_power, 'magicPower', magic_power, 'utilityPower', utility_power,
     'dob', dob, 'race', race, 'attributes', attributes, 'gender', gender,
     'assSize', ass_size, 'boobsSize', boobs_size, 'heightCm', height_cm, 'weightKg', weight_kg,
