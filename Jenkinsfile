@@ -11,17 +11,17 @@ spec:
   serviceAccountName: jenkins-admin
   containers:
   - name: python
-    image: python:3.12-alpine
+    image: docker.io/library/python:3.12-alpine
     command: ["cat"]
     tty: true
   - name: kubectl
-    image: bitnami/kubectl:latest
+    image: docker.io/bitnami/kubectl:latest
     command: ["/bin/sh", "-c", "while true; do sleep 30; done"]
     tty: true
     securityContext:
       runAsUser: 0
   - name: jnlp
-    image: jenkins/inbound-agent:3309.v27b_9314fd1a_4-1-jdk21
+    image: docker.io/jenkins/inbound-agent:3309.v27b_9314fd1a_4-1-jdk21
 '''
         }
     }
