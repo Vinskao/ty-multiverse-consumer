@@ -398,3 +398,5 @@ Java 程式與 Jenkins 流程移到分支 `java-legacy`；`main` 的 Rust crate 
 
 
 2026-12-07：手動以 `kubectl set image` 部署 `sha-715ae13b6cfc`（`firstName`／`lastName` 寫入），rollout 成功、Ready 1/1、啟動訂閱 15 個佇列、dead-letter 為空。Java 已下線。
+
+2026-12-07：`sha-29454be9a1f1`（`codeFirstName`／`codeLastName`／`title` 取代 `nameOriginal`／`codeName`）上線，Ready 1/1。正式寫入已驗證：sheet 同步 174 筆寫入新欄位、時間戳陣列可解析、關係分數未變。
