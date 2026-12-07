@@ -3,7 +3,7 @@
 use sqlx::PgPool;
 use ty_multiverse_consumer::postgres::Inbox;
 
-pub const PEOPLE_COLUMNS: &str = "name_original, first_name, last_name, code_name, name, physic_power, magic_power, utility_power, dob, race, attributes,
+pub const PEOPLE_COLUMNS: &str = "title, first_name, last_name, code_first_name, code_last_name, name, physic_power, magic_power, utility_power, dob, race, attributes,
     gender, ass_size, boobs_size, height_cm, weight_kg, profession, combat, favorite_foods, job, physics, known_as,
     personality, interest, likes, dislikes, concubine, faction, army_id, army_name, dept_id, dept_name,
     origin_army_id, origin_army_name, gave_birth, email, age, proxy, base_attributes, bonus_attributes,

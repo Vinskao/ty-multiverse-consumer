@@ -29,10 +29,11 @@ enum Kind {
 type Field = (&'static str, &'static str, Kind);
 
 const PEOPLE: &[Field] = &[
-    ("nameOriginal", "name_original", Kind::Text),
+    ("title", "title", Kind::Text),
     ("firstName", "first_name", Kind::Text),
     ("lastName", "last_name", Kind::Text),
-    ("codeName", "code_name", Kind::Text),
+    ("codeFirstName", "code_first_name", Kind::Text),
+    ("codeLastName", "code_last_name", Kind::Text),
     ("name", "name", Kind::Text),
     ("physicPower", "physic_power", Kind::Int),
     ("magicPower", "magic_power", Kind::Int),

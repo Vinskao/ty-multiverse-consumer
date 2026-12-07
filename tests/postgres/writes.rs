@@ -97,7 +97,7 @@ fn without(mut value: Value, keys: &[&str]) -> Value {
 
 fn person_payload(name: &str) -> Value {
     json!({
-        "nameOriginal": "Original", "codeName": "code", "name": name, "physicPower": 10, "magicPower": 5,
+        "title": "Original", "codeFirstName": "code", "codeLastName": "name", "name": name, "physicPower": 10, "magicPower": 5,
         "utilityPower": 1, "dob": "1990-01-01", "race": "elf", "attributes": "fire", "gender": "f",
         "heightCm": 170, "gaveBirth": false, "age": 30, "createdAt": "2026-11-02T07:22:07.603916"
     })
@@ -107,7 +107,7 @@ fn person_payload(name: &str) -> Value {
 fn empty_person() -> Value {
     let mut value = json!({});
     for key in [
-        "nameOriginal", "firstName", "lastName", "codeName", "name", "physicPower", "magicPower", "utilityPower", "dob", "race",
+        "title", "firstName", "lastName", "codeFirstName", "codeLastName", "name", "physicPower", "magicPower", "utilityPower", "dob", "race",
         "attributes", "gender", "assSize", "boobsSize", "heightCm", "weightKg", "profession", "combat",
         "favoriteFoods", "job", "physics", "knownAs", "personality", "interest", "likes", "dislikes",
         "concubine", "faction", "armyId", "armyName", "deptId", "deptName", "originArmyId", "originArmyName",
