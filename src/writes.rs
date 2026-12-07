@@ -546,10 +546,26 @@ fn convert(payload: Option<&Value>, fields: &[Field], entity: &str) -> Result<Ma
     Ok(converted)
 }
 
+/// Jackson's default `LocalDateTime` form, which the backend publishes: [year, month, day, hour, minute, second?, nanos?].
+fn date_time(parts: &[Value]) -> Result<Value, &'static str> {
+    let numbers: Option<Vec<u64>> = parts.iter().map(Value::as_u64).collect();
+    match numbers.as_deref() {
+        Some([year, month, day, hour, minute, rest @ ..]) if rest.len() <= 2 => {
+            let second = rest.first().copied().unwrap_or(0);
+            let nanos = rest.get(1).copied().unwrap_or(0);
+            Ok(Value::String(format!(
+                "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{nanos:09}"
+            )))
+        }
+        _ => Err("not a date-time array"),
+    }
+}
+
 fn coerce(value: &Value, kind: Kind) -> Result<Value, &'static str> {
     match (kind, value) {
         (_, Value::Null) => Ok(Value::Null),
         (Kind::Text | Kind::Timestamp, Value::String(_)) => Ok(value.clone()),
+        (Kind::Timestamp, Value::Array(parts)) => date_time(parts),
         (Kind::Text, Value::Number(_) | Value::Bool(_)) => Ok(Value::String(value.to_string())),
         (Kind::Int, _) => integer(value, i32::MIN.into(), i32::MAX.into()),
         (Kind::Long, _) => integer(value, i64::MIN, i64::MAX),
@@ -660,6 +676,15 @@ mod tests {
             json!({"changedFields": ["b", "e"], "before": {"b": 1, "e": null}, "after": {"b": 2, "e": 5}})
         );
         assert_eq!(diff(&Map::new(), after.as_object().unwrap()), json!({"after": after}));
+    }
+
+    #[test]
+    fn timestamps_arrive_as_jackson_arrays_from_the_backend() {
+        let at = |value: Value| coerce(&value, Kind::Timestamp);
+        assert_eq!(at(json!([2026, 12, 7, 8, 28, 11, 536000000])), Ok(json!("2026-12-07T08:28:11.536000000")));
+        assert_eq!(at(json!([2026, 1, 2, 3, 4])), Ok(json!("2026-01-02T03:04:00.000000000")));
+        assert!(at(json!([2026, 12])).is_err());
+        assert!(at(json!([2026, 12, 7, 8, "x"])).is_err());
     }
 
     #[test]
