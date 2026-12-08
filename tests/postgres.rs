@@ -116,7 +116,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
            'Original', 'Given', 'Family', 'code', 'name', 'Fixture Person', 10, 5, 1, '1990-01-01', 'elf', 'fire',
            'f', 'M', 'S', 170, 55, 'mage', 'high', 'noodles', 'guard', 'light',
            'calm', 'books', 'tea', 'rain', 'none', 'north', 1, 'army', 2, 'dept',
-           3, 'origin', false, 'a@example.com', 30, 'proxy', '{{}}', '{{}}',
+           3, 'origin', 'a@example.com', 'proxy', '{{}}', '{{}}',
            'burn', '2026-11-02 07:22:07.603916', NULL, 2);
          INSERT INTO weapon (weapon, owner, base_damage, bonus_damage, bonus_attributes, state_attributes, version)
          VALUES ('Fixture Sword', 'Fixture Person', 20, 7, ARRAY['fire'], ARRAY['burn'], 1);"
