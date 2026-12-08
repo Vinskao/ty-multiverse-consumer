@@ -2,7 +2,7 @@
 
 Java 工程師讀程式請先看 [RUST_FOR_JAVA_ENGINEERS.md](RUST_FOR_JAVA_ENGINEERS.md)。
 
-狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 處理 15 個業務佇列（`damage-calculation` 2026-12-01 起不再訂閱）。**Java 已下線（2026-12-01）**：叢集上的 Java Deployment 與 Service 已刪除，程式只留在分支 `java-legacy`。Jenkins 只部署 Rust 映像。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
+狀態：**已上線（2026-11-30 23:44 台北）**。Rust consumer 處理 15 個業務佇列（`damage-calculation` 2026-12-01 起不再訂閱）。**Java 已下線（2026-12-01）**：叢集上的 Java Deployment 與 Service 已刪除，程式只留在分支 `java-legacy`。Jenkins 只部署 Rust 映像（2026-12-08 現行 `sha-aeae86e5828a`，Java 仍為 0）。切換與回滾見文末「正式切換紀錄」。下文各階段的「尚未部署／切換前」是當時的設計紀錄，不代表現況。
 
 ## 為什麼是 consumer
 
@@ -400,3 +400,5 @@ Java 程式與 Jenkins 流程移到分支 `java-legacy`；`main` 的 Rust crate 
 2026-12-07：手動以 `kubectl set image` 部署 `sha-715ae13b6cfc`（`firstName`／`lastName` 寫入），rollout 成功、Ready 1/1、啟動訂閱 15 個佇列、dead-letter 為空。Java 已下線。
 
 2026-12-07：`sha-29454be9a1f1`（`codeFirstName`／`codeLastName`／`title` 取代 `nameOriginal`／`codeName`）上線，Ready 1/1。正式寫入已驗證：sheet 同步 174 筆寫入新欄位、時間戳陣列可解析、關係分數未變。
+
+- 2026-12-08：`sha-aeae86e5828a` 上線。people 讀寫移除 `age`、`gaveBirth`，資料庫同日刪除兩欄（刪前 CSV 與完整備份已留）。首次推送漏改測試 fixture 致 integration 失敗（#100），修正後 #101 成功。
