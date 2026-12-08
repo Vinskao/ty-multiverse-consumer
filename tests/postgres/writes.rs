@@ -99,7 +99,7 @@ fn person_payload(name: &str) -> Value {
     json!({
         "title": "Original", "codeFirstName": "code", "codeLastName": "name", "name": name, "physicPower": 10, "magicPower": 5,
         "utilityPower": 1, "dob": "1990-01-01", "race": "elf", "attributes": "fire", "gender": "f",
-        "heightCm": 170, "gaveBirth": false, "age": 30, "createdAt": "2026-11-02T07:22:07.603916"
+        "heightCm": 170, "createdAt": "2026-11-02T07:22:07.603916"
     })
 }
 
@@ -111,7 +111,7 @@ fn empty_person() -> Value {
         "attributes", "gender", "assSize", "boobsSize", "heightCm", "weightKg", "profession", "combat",
         "favoriteFoods", "job", "physics", "personality", "interest", "likes", "dislikes",
         "concubine", "faction", "armyId", "armyName", "deptId", "deptName", "originArmyId", "originArmyName",
-        "gaveBirth", "email", "age", "proxy", "baseAttributes", "bonusAttributes", "stateAttributes",
+        "email", "proxy", "baseAttributes", "bonusAttributes", "stateAttributes",
         "embedding", "createdAt", "updatedAt", "version",
     ] {
         value[key] = Value::Null;

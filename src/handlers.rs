@@ -24,8 +24,8 @@ pub(crate) const PEOPLE_JSON: &str = "jsonb_build_object(
     'physics', physics, 'personality', personality, 'interest', interest,
     'likes', likes, 'dislikes', dislikes, 'concubine', concubine, 'faction', faction,
     'armyId', army_id, 'armyName', army_name, 'deptId', dept_id, 'deptName', dept_name,
-    'originArmyId', origin_army_id, 'originArmyName', origin_army_name, 'gaveBirth', gave_birth,
-    'email', email, 'age', age, 'proxy', proxy, 'baseAttributes', base_attributes,
+    'originArmyId', origin_army_id, 'originArmyName', origin_army_name,
+    'email', email, 'proxy', proxy, 'baseAttributes', base_attributes,
     'bonusAttributes', bonus_attributes, 'stateAttributes', state_attributes,
     'embedding', NULL::text, 'createdAt', created_at, 'updatedAt', updated_at, 'version', version
 )";

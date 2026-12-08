@@ -135,7 +135,7 @@ async fn people_and_weapon_list_and_lookup_reads_match_production_fixtures() {
         "favoriteFoods": "noodles", "job": "guard", "physics": "light", "personality": "calm",
         "interest": "books", "likes": "tea", "dislikes": "rain", "concubine": "none", "faction": "north", "armyId": 1,
         "armyName": "army", "deptId": 2, "deptName": "dept", "originArmyId": 3, "originArmyName": "origin",
-        "gaveBirth": false, "email": "a@example.com", "age": 30, "proxy": "proxy", "baseAttributes": "{}",
+        "email": "a@example.com", "proxy": "proxy", "baseAttributes": "{}",
         "bonusAttributes": "{}", "stateAttributes": "burn", "embedding": null,
         "createdAt": "2026-11-02T07:22:07.603916", "updatedAt": null, "version": 2
     });
