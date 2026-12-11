@@ -4,7 +4,7 @@ use sqlx::PgPool;
 use ty_multiverse_consumer::postgres::Inbox;
 
 pub const PEOPLE_COLUMNS: &str = "title, first_name, last_name, code_first_name, code_last_name, name, physic_power, magic_power, utility_power, dob, race, attributes,
-    gender, ass_size, boobs_size, height_cm, weight_kg, profession, combat, favorite_foods, job, physics,
+    gender, ass_size, boobs_size, height_cm, weight_kg, profession, combat, favorite_foods, job, trait, physics,
     personality, interest, likes, dislikes, concubine, faction, army_id, army_name, dept_id, dept_name,
     origin_army_id, origin_army_name, email, proxy, base_attributes, bonus_attributes,
     state_attributes, created_at, updated_at, version";
@@ -50,6 +50,7 @@ async fn fresh_schema(schema: &str) -> PgPool {
             | "origin_army_id" => format!("{column} integer"),
             "created_at" | "updated_at" => format!("{column} timestamp"),
             "version" => "version bigint".into(),
+            "trait" => "trait text CHECK (trait IN ('dominant', 'submissive'))".into(),
             "name" => "name text PRIMARY KEY".into(),
             other => format!("{other} text"),
         })

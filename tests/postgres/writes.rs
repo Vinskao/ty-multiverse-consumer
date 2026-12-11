@@ -288,7 +288,7 @@ async fn people_update_merges_non_null_fields_and_records_the_diff() {
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn people_insert_multiple_upserts_all_or_nothing() {
     let pool = schema_pool("people_insert_multiple_test").await;
-    sqlx::raw_sql("INSERT INTO people (name, race, created_at, version) VALUES ('Alice', 'elf', '2020-01-01 00:00:00', 5)")
+    sqlx::raw_sql("INSERT INTO people (name, race, created_at, version, trait) VALUES ('Alice', 'elf', '2020-01-01 00:00:00', 5, 'dominant')")
         .execute(&pool)
         .await
         .unwrap();
@@ -299,7 +299,7 @@ async fn people_insert_multiple_upserts_all_or_nothing() {
         "multi-1",
         json!([
             {"name": "Alice", "race": "human"},
-            {"name": "Bob", "race": "orc", "createdAt": "2026-11-02T07:22:07.6039", "version": 2},
+            {"name": "Bob", "race": "orc", "createdAt": "2026-11-02T07:22:07.6039", "version": 2, "trait": "submissive"},
         ]),
     )
     .await
@@ -324,10 +324,10 @@ async fn people_insert_multiple_upserts_all_or_nothing() {
     );
     // ON CONFLICT keeps created_at and version and replaces the other columns.
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM people WHERE name = 'Alice' AND race = 'human' AND version = 5 AND created_at = '2020-01-01'").await,
+        count(&pool, "SELECT count(*) FROM people WHERE name = 'Alice' AND race = 'human' AND trait = 'dominant' AND version = 5 AND created_at = '2020-01-01'").await,
         1
     );
-    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE name = 'Bob' AND version = 2").await, 1);
+    assert_eq!(count(&pool, "SELECT count(*) FROM people WHERE name = 'Bob' AND trait = 'submissive' AND version = 2").await, 1);
     let all = events(&pool).await;
     assert_eq!(all.len(), 1);
     assert_eq!(

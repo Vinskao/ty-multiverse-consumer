@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Text,
+    Trait,
     Int,
     Long,
     Bool,
@@ -50,6 +51,7 @@ const PEOPLE: &[Field] = &[
     ("combat", "combat", Kind::Text),
     ("favoriteFoods", "favorite_foods", Kind::Text),
     ("job", "job", Kind::Text),
+    ("trait", "trait", Kind::Trait),
     ("physics", "physics", Kind::Text),
     ("personality", "personality", Kind::Text),
     ("interest", "interest", Kind::Text),
@@ -224,6 +226,7 @@ async fn people_insert(db: &mut PgConnection, payload: Option<&Value>, context: 
             update_person(db, &person, Some(version)).await?;
         }
     }
+    person.remove("trait");
     let person = Value::Object(person);
     let name = person["name"].as_str();
     context.succeeded(db, name, json!({"after": person})).await?;
@@ -239,13 +242,14 @@ async fn people_update(db: &mut PgConnection, payload: Option<&Value>, context: 
     };
     let mut update = update;
     normalize_timestamps(db, &mut update, PEOPLE).await?;
-    let sql = format!("SELECT {PEOPLE_JSON} FROM people WHERE name = $1");
+    let sql = format!("SELECT {PEOPLE_JSON} || jsonb_build_object('trait', trait) FROM people WHERE name = $1");
     let before = sqlx::query_scalar::<_, Json<Value>>(&sql).bind(&name).fetch_optional(&mut *db).await?;
     // A missing person is created, which is what Java's "upsert" branch meant to do: it set version 0 and ran a
     // versioned UPDATE of a row that does not exist, so it always failed. Fixed 2026-12-01 (see RUST_MIGRATION_PLAN.md).
-    let Some(Json(Value::Object(before))) = before else {
+    let Some(Json(Value::Object(mut before))) = before else {
         update.insert("version".into(), json!(0));
         insert_person(db, &update).await?;
+        update.remove("trait");
         let created = Value::Object(update);
         context.succeeded(db, Some(&name), json!({"after": created})).await?;
         return Ok(created);
@@ -261,6 +265,8 @@ async fn people_update(db: &mut PgConnection, payload: Option<&Value>, context: 
     let previous = after.get("version").and_then(Value::as_i64);
     after.insert("version".into(), json!(previous.unwrap_or(0).wrapping_add(1)));
     update_person(db, &after, previous).await?;
+    before.remove("trait");
+    after.remove("trait");
     let payload = diff(&before, &after);
     context.succeeded(db, Some(&name), payload).await?;
     Ok(Value::Object(after))
@@ -303,6 +309,7 @@ async fn people_insert_multiple(
         }
         person.insert("updatedAt".into(), now);
         upsert_person(db, &person).await?;
+        person.remove("trait");
         saved.push(Value::Object(person));
     }
     let names: Vec<Value> = saved.iter().map(|person| person["name"].clone()).collect();
@@ -425,7 +432,13 @@ async fn update_person(db: &mut PgConnection, person: &Map<String, Value>, previ
     let assignments: Vec<String> = columns
         .iter()
         .enumerate()
-        .map(|(index, (_, column, kind))| format!("{column} = {}", placeholder(index + 1, *kind)))
+        .map(|(index, (_, column, kind))| {
+            let value = placeholder(index + 1, *kind);
+            match *column {
+                "trait" => format!("trait = COALESCE({value}, trait)"),
+                _ => format!("{column} = {value}"),
+            }
+        })
         .collect();
     let sql = format!(
         "UPDATE people SET {} WHERE name = ${} AND version IS NOT DISTINCT FROM ${}",
@@ -457,7 +470,10 @@ async fn upsert_person(db: &mut PgConnection, person: &Map<String, Value>) -> Re
     let updates: Vec<String> = columns
         .iter()
         .filter(|(_, column, _)| !matches!(*column, "name" | "created_at" | "version"))
-        .map(|(_, column, _)| format!("{column} = EXCLUDED.{column}"))
+        .map(|(_, column, _)| match *column {
+            "trait" => "trait = COALESCE(EXCLUDED.trait, people.trait)".into(),
+            _ => format!("{column} = EXCLUDED.{column}"),
+        })
         .collect();
     let sql = format!(
         "INSERT INTO people ({}) VALUES ({}) ON CONFLICT (name) DO UPDATE SET {}",
@@ -483,7 +499,7 @@ fn persisted(fields: &'static [Field]) -> impl Iterator<Item = &'static Field> {
 
 fn placeholder(index: usize, kind: Kind) -> String {
     let cast = match kind {
-        Kind::Text | Kind::TextList => "",
+        Kind::Text | Kind::Trait | Kind::TextList => "",
         Kind::Int => "::int4",
         Kind::Long => "::int8",
         Kind::Bool => "::bool",
@@ -566,6 +582,10 @@ fn date_time(parts: &[Value]) -> Result<Value, &'static str> {
 fn coerce(value: &Value, kind: Kind) -> Result<Value, &'static str> {
     match (kind, value) {
         (_, Value::Null) => Ok(Value::Null),
+        (Kind::Trait, Value::String(text)) if matches!(text.as_str(), "dominant" | "submissive") => {
+            Ok(value.clone())
+        }
+        (Kind::Trait, _) => Err("expected dominant or submissive"),
         (Kind::Text | Kind::Timestamp, Value::String(_)) => Ok(value.clone()),
         (Kind::Timestamp, Value::Array(parts)) => date_time(parts),
         (Kind::Text, Value::Number(_) | Value::Bool(_)) => Ok(Value::String(value.to_string())),
@@ -699,6 +719,18 @@ mod tests {
         assert_eq!(at(json!([2026, 1, 2, 3, 4])), Ok(json!("2026-01-02T03:04:00.000000000")));
         assert!(at(json!([2026, 12])).is_err());
         assert!(at(json!([2026, 12, 7, 8, "x"])).is_err());
+    }
+
+    #[test]
+    fn people_payload_keeps_trait() {
+        for trait_value in ["dominant", "submissive"] {
+            let payload = json!({"name": "Fixture", "trait": trait_value});
+            let person = convert(Some(&payload), PEOPLE, "People").unwrap_or_else(|_| panic!("invalid fixture"));
+            assert_eq!(person.get("trait"), Some(&json!(trait_value)));
+        }
+        let invalid = json!({"name": "Fixture", "trait": "other"});
+        assert!(convert(Some(&invalid), PEOPLE, "People").is_err());
+        assert!(!PEOPLE_JSON.contains("'trait'"));
     }
 
     #[test]
