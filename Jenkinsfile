@@ -30,6 +30,10 @@ spec:
         disableConcurrentBuilds()
         timeout(time: 85, unit: 'MINUTES')
     }
+    parameters {
+        booleanParam(name: 'ROLLBACK_DRILL', defaultValue: false,
+            description: 'Force the smoke check to fail after deploying, to prove the automatic rollback works. Leaves the project red.')
+    }
     stages {
         stage('Wait for GitHub Actions') {
             steps {
@@ -52,9 +56,37 @@ spec:
                             echo "The Rust consumer is scaled away from 1 (maintenance); stopping deployment."
                             exit 1
                         fi
+                        sh scripts/rollback_previous.sh record ty-multiverse-consumer-rs ty-multiverse-consumer-rs default || true
                         kubectl set image deployment/ty-multiverse-consumer-rs "ty-multiverse-consumer-rs=ghcr.io/vinskao/ty-multiverse-consumer-rs:sha-$(printf '%s' "$commit" | cut -c1-12)"
                         kubectl rollout status deployment/ty-multiverse-consumer-rs --timeout=300s
                     '''
+                }
+            }
+        }
+        stage('Smoke test production') {
+            when { expression { fileExists('deploy-commit') } }
+            steps {
+                container('kubectl') {
+                    // Every queue the Rust consumer subscribes to (Queue::ALL) must have a consumer attached.
+                    // Rollout status only says the pod is Ready; this proves it is actually reading the queues.
+                    script {
+                        if (params.ROLLBACK_DRILL) { error('Rollback drill: forcing the smoke check to fail') }
+                    }
+                    sh '''
+                        queues="people-get-all people-get-by-name people-get-names people-insert people-insert-multiple people-update people-delete-all people-batch-damage weapon-get-all weapon-get-by-name weapon-get-by-owner weapon-exists weapon-save weapon-delete weapon-delete-all"
+                        for attempt in 1 2 3 4 5 6 7 8; do
+                            if kubectl exec rabbitmq-0 -n default -c rabbitmq -- rabbitmqctl list_queues name consumers 2>/dev/null | sh scripts/smoke_queues.sh $queues; then exit 0; fi
+                            echo "attempt $attempt failed; waiting 15s"; sleep 15
+                        done
+                        exit 1
+                    '''
+                }
+            }
+            post {
+                failure {
+                    container('kubectl') {
+                        sh 'sh scripts/rollback_previous.sh restore ty-multiverse-consumer-rs ty-multiverse-consumer-rs default'
+                    }
                 }
             }
         }

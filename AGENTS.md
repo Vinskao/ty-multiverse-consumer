@@ -17,6 +17,8 @@ Rust consumer（tokio + lapin + sqlx）：消費 16 個 RabbitMQ 業務佇列，
 
 ```bash
 cargo +1.88.0 test --locked
+bash scripts/test_smoke_queues.sh      # 部署後冒煙檢查（15 個佇列都有 consumer）的測試
+bash scripts/test_rollback_previous.sh  # 冒煙失敗自動回滾的測試
 pwsh tests/run-postgres.ps1
 pwsh tests/run-rabbitmq.ps1 -WithPostgres
 pwsh tests/run-runtime.ps1
