@@ -20,7 +20,6 @@ enum Kind {
     Trait,
     Int,
     Long,
-    Bool,
     Timestamp,
     TextList,
 }
@@ -502,7 +501,6 @@ fn placeholder(index: usize, kind: Kind) -> String {
         Kind::Text | Kind::Trait | Kind::TextList => "",
         Kind::Int => "::int4",
         Kind::Long => "::int8",
-        Kind::Bool => "::bool",
         Kind::Timestamp => "::timestamp",
     };
     format!("${index}::text{cast}")
@@ -591,14 +589,6 @@ fn coerce(value: &Value, kind: Kind) -> Result<Value, &'static str> {
         (Kind::Text, Value::Number(_) | Value::Bool(_)) => Ok(Value::String(value.to_string())),
         (Kind::Int, _) => integer(value, i32::MIN.into(), i32::MAX.into()),
         (Kind::Long, _) => integer(value, i64::MIN, i64::MAX),
-        (Kind::Bool, Value::Bool(_)) => Ok(value.clone()),
-        (Kind::Bool, Value::String(text)) => match text.trim() {
-            "" => Ok(Value::Null),
-            "true" | "True" | "TRUE" => Ok(Value::Bool(true)),
-            "false" | "False" | "FALSE" => Ok(Value::Bool(false)),
-            _ => Err("not a boolean"),
-        },
-        (Kind::Bool, Value::Number(number)) => number.as_i64().map(|number| Value::Bool(number != 0)).ok_or("not a boolean"),
         (Kind::TextList, Value::Array(items)) => items
             .iter()
             .map(|item| coerce(item, Kind::Text))
@@ -694,8 +684,6 @@ mod tests {
         assert!(coerce(&json!(2_147_483_648_i64), Kind::Int).is_err());
         assert!(coerce(&json!(true), Kind::Int).is_err());
         assert_eq!(coerce(&json!(7), Kind::Text), Ok(json!("7")));
-        assert_eq!(coerce(&json!("TRUE"), Kind::Bool), Ok(json!(true)));
-        assert_eq!(coerce(&json!(0), Kind::Bool), Ok(json!(false)));
         assert_eq!(coerce(&json!(["a", 1, null]), Kind::TextList), Ok(json!(["a", "1", null])));
         assert!(coerce(&json!("a"), Kind::TextList).is_err());
         assert!(coerce(&json!({}), Kind::Text).is_err());
