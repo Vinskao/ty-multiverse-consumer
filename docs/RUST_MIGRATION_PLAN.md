@@ -274,7 +274,7 @@ flowchart TD
 
 | 變數 | 來源（k8s/deployment.yaml） | 預設 |
 |---|---|---|
-| `SPRING_DATASOURCE_HOST`／`_PORT`／`_DBNAME`／`_USERNAME`／`_PASSWORD` | Secret `ty-multiverse-consumer-secrets` | port 5432，其餘必填 |
+| `SPRING_DATASOURCE_HOST`／`_PORT`／`_DBNAME`／`_USERNAME`（密碼讀 Secret `postgres`） | Secret `ty-multiverse-consumer-secrets` | port 5432，其餘必填 |
 | `SPRING_DATASOURCE_SSLMODE` | ConfigMap `ty-multiverse-consumer-config`（`disable`） | `require`（同 application.yml） |
 | `RABBITMQ_HOST`／`RABBITMQ_PORT`／`RABBITMQ_VIRTUAL_HOST` | Deployment 直接值 `rabbitmq-service`／`5672`／`/` | `localhost`／`5672`／`/` |
 | `RABBITMQ_USERNAME`／`RABBITMQ_PASSWORD` | Secret `rabbitmq-credentials` 的 `RABBITMQ_DEFAULT_USER`／`_PASS` | 必填（Rust 不沿用 Java 的 admin 預設密碼） |

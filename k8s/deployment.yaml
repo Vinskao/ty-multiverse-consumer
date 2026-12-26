@@ -76,6 +76,6 @@ spec:
         - name: SPRING_DATASOURCE_USERNAME
           valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_USERNAME}}
         - name: SPRING_DATASOURCE_PASSWORD
-          valueFrom: {secretKeyRef: {name: ty-multiverse-consumer-secrets, key: SPRING_DATASOURCE_PASSWORD}}
+          valueFrom: {secretKeyRef: {name: postgres, key: postgres-password}}
         - name: SPRING_DATASOURCE_SSLMODE
           valueFrom: {configMapKeyRef: {name: ty-multiverse-consumer-config, key: SPRING_DATASOURCE_SSLMODE}}
